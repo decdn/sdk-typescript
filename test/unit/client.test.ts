@@ -646,7 +646,7 @@ describe("public context", () => {
       expect((await fake.fetch(url, cors)).status, url).toBe(200);
     }
     for (const url of [
-      `http://7.${label}.decdn.test/a.txt`,
+      `http://7-${label}.decdn.test/a.txt`,
       `http://decdn.test/${blob}?ns=7`,
       `http://7.decdn.test/_decdn/${blob}`,
     ]) {
@@ -801,7 +801,7 @@ describe("public context", () => {
       const entry = bundle.entries.find((e) => e.path === "a.txt");
       expect(paths(fake)).toEqual([
         `GET decdn.test/${bundle.hash}?ns=9`,
-        `GET 9.${hashToBase32(bundle.hash)}.decdn.test/a.txt`,
+        `GET 9-${hashToBase32(bundle.hash)}.decdn.test/a.txt`,
         `GET decdn.test/${entry?.hash}?ns=9`,
       ]);
     },
@@ -918,7 +918,7 @@ describe("public context", () => {
       kind: "entry",
       hash: bundle.hash,
       entry: { path: "a.txt", hash: entry?.hash, size: 3 },
-      siteUrl: `http://9.${hashToBase32(bundle.hash)}.decdn.test/a.txt`,
+      siteUrl: `http://9-${hashToBase32(bundle.hash)}.decdn.test/a.txt`,
       bareUrl: `http://decdn.test/${bundle.hash}/a.txt?ns=9`,
     });
     await rejects(c.resolve(`decdn:${bundle.hash}/nope`), "NOT_FOUND");
@@ -931,7 +931,14 @@ describe("public context", () => {
       `https://${hashToBase32(h)}.decdn.link/`,
     );
     expect(c.siteUrl(`decdn:${h}/my%20dir/x.txt?ns=4`)).toBe(
-      `https://4.${hashToBase32(h)}.decdn.link/my%20dir/x.txt`,
+      `https://4-${hashToBase32(h)}.decdn.link/my%20dir/x.txt`,
+    );
+    expect(c.siteUrl(`decdn:${h}/?ns=9999999999`)).toBe(
+      `https://9999999999-${hashToBase32(h)}.decdn.link/`,
+    );
+    // No DNS label holds a longer hint next to the hash.
+    expect(() => c.siteUrl(`decdn:${h}/?ns=10000000000`)).toThrow(
+      "a site host carries a namespace hint of at most 10 digits",
     );
     expect(c.namespaceUrl(42n)).toBe("https://42.decdn.link/");
     expect(c.namespaceUrl(42)).toBe("https://42.decdn.link/");
@@ -993,7 +1000,7 @@ describe("public context", () => {
       fake.fetch(url, { method: "HEAD", redirect: "manual" });
     for (const [path, location] of [
       ["docs/", `${site}/docs/`],
-      ["docs/?ns=7", `http://7.${label}.decdn.test/docs/`],
+      ["docs/?ns=7", `http://7-${label}.decdn.test/docs/`],
       ["a.txt", `${site}/a.txt`],
       ["", `${site}/`],
     ]) {
@@ -1001,6 +1008,11 @@ describe("public context", () => {
       expect(r.status, path).toBe(302);
       expect(r.headers.get("location"), path).toBe(location);
     }
+    const long = await head(`${site}/_decdn/${docs.hash}/docs/?ns=10000000000`);
+    expect(long.status).toBe(400);
+    expect(await long.text()).toBe(
+      "a site host carries a namespace hint of at most 10 digits\n",
+    );
     expect(fake.paid).toHaveLength(0);
   });
 
@@ -1039,7 +1051,7 @@ describe("public context", () => {
     );
     expect(dir.status).toBe(302);
     expect(dir.headers.get("location")).toBe(
-      `http://7.${label}.decdn.test/docs/`,
+      `http://7-${label}.decdn.test/docs/`,
     );
     const entry = await fake.fetch(
       `${site}/_decdn/${docs.hash}/docs`,
@@ -1147,7 +1159,7 @@ describe("loopback context", () => {
     });
     expect(own.status).toBe(200);
     const fromSite = await get(blob, {
-      origin: `http://7.${hashToBase32(bundle.hash)}.localhost:8484`,
+      origin: `http://7-${hashToBase32(bundle.hash)}.localhost:8484`,
       "sec-fetch-site": "same-site",
     });
     expect(fromSite.status).toBe(200);
@@ -1324,7 +1336,7 @@ describe("site context", () => {
   it("reads its own bundle under its host's namespace, whatever the call", async () => {
     const { fake, bundle } = publicFake();
     fake.namespaced.set(bundle.hash, 7n);
-    onSite(fake, `7.${hashToBase32(bundle.hash)}.decdn.test`);
+    onSite(fake, `7-${hashToBase32(bundle.hash)}.decdn.test`);
     const c = await DecdnClient.open();
     const entry = bundle.entries.find((e) => e.path === "a.txt");
     expect((await c.head(`decdn:${bundle.hash}/a.txt`)).hash).toBe(entry?.hash);
@@ -1342,7 +1354,7 @@ describe("site context", () => {
 
   it("leaves a URI object it is given unchanged", async () => {
     const { fake, bundle } = publicFake();
-    onSite(fake, `7.${hashToBase32(bundle.hash)}.decdn.test`);
+    onSite(fake, `7-${hashToBase32(bundle.hash)}.decdn.test`);
     const c = await DecdnClient.open();
     const uri = { hash: bundle.hash, kind: "entry" as const, path: "a.txt" };
     expect(await (await c.get(uri)).text()).toBe("abc");
@@ -1375,16 +1387,16 @@ describe("site context", () => {
   it("keeps the page's query on its own entries and leaves the namespace to the host", async () => {
     const { fake, bundle } = publicFake();
     const label = hashToBase32(bundle.hash);
-    onSite(fake, `7.${label}.decdn.test`);
+    onSite(fake, `7-${label}.decdn.test`);
     const c = await DecdnClient.open();
     expect(await (await c.get("/a.txt?v=2#top")).text()).toBe("abc");
     expect(await (await c.get(`decdn:${bundle.hash}/a.txt`)).text()).toBe(
       "abc",
     );
     expect(paths(fake)).toEqual([
-      `GET 7.${label}.decdn.test/_decdn/${bundle.hash}?ns=7`,
-      `GET 7.${label}.decdn.test/a.txt?v=2`,
-      `GET 7.${label}.decdn.test/a.txt`,
+      `GET 7-${label}.decdn.test/_decdn/${bundle.hash}?ns=7`,
+      `GET 7-${label}.decdn.test/a.txt?v=2`,
+      `GET 7-${label}.decdn.test/a.txt`,
     ]);
   });
 

@@ -9,7 +9,7 @@
 //   requests only from its own origins.
 // - `site`: a page served from a site origin; its own entries same-origin and
 //   other content through `/_decdn/`.
-import { base32ToHash, hashToBase32 } from "./base32.js";
+import { parseSiteLabel, siteLabel } from "./base32.js";
 import { DecdnError } from "./errors.js";
 import { sendOk, type Fetch } from "./http.js";
 import { isHash } from "./hex.js";
@@ -168,7 +168,7 @@ export class DecdnResponse {
 interface SiteOrigin {
   origin: string;
   protocol: string;
-  /** `<rest>` of `[<ns>.]<hash32>.<rest>`, or `<host>` of `<ns>.<host>`. */
+  /** `<rest>` of `[<ns>-]<hash32>.<rest>`, or `<host>` of `<ns>.<host>`. */
   suffix: string;
   /** The page's bundle; unknown on a namespace host. */
   hash?: string;
@@ -186,23 +186,9 @@ function siteOf(
   const labels = host.split(".");
   const origin = `${protocol}//${host}`;
   const first = labels[0] ?? "";
-  const hash = base32ToHash(first);
-  if (hash !== undefined && labels.length > 1) {
-    return { origin, protocol, suffix: labels.slice(1).join("."), hash };
-  }
-  const second = base32ToHash(labels[1] ?? "");
-  if (
-    second !== undefined &&
-    NAMESPACE_LABEL.test(first) &&
-    labels.length > 2
-  ) {
-    return {
-      origin,
-      protocol,
-      suffix: labels.slice(2).join("."),
-      hash: second,
-      namespace: BigInt(first),
-    };
+  const site = parseSiteLabel(first);
+  if (site !== undefined && labels.length > 1) {
+    return { origin, protocol, suffix: labels.slice(1).join("."), ...site };
   }
   if (
     gatewayHost !== undefined &&
@@ -352,7 +338,7 @@ export class DecdnClient {
 
   /**
    * A client for the gateway at `gatewayUrl`, or, in a page served from a
-   * site origin (`[<ns>.]<hash32>.<host>`, or `<ns>.<host>` under the
+   * site origin (`[<ns>-]<hash32>.<host>`, or `<ns>.<host>` under the
    * configured gateway), for that site, whatever `gatewayUrl` names. A
    * `gatewayUrl` on `localhost` or a loopback address (127.0.0.0/8, `[::1]`)
    * opens the loopback gateway, which serves its content to a client outside a browser and
@@ -437,8 +423,7 @@ export class DecdnClient {
     const u = this.parse(uri);
     if (u.kind === "blob")
       throw config("a blob has no site: only a bundle or an entry does");
-    const label = hashToBase32(u.hash);
-    const host = u.namespace === undefined ? label : `${u.namespace}.${label}`;
+    const host = siteLabel(u.hash, u.namespace);
     const path = tail({
       hash: u.hash,
       kind: u.kind,

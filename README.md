@@ -105,7 +105,7 @@ Node.js 20.19 or later, and evergreen browsers.
 
 | `@decdn/client` | `decdn gateway`                                                                                                                                                                                   |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0.3             | v0.3.0 or later for browser pages and public gateways; a release after v0.3.1 for loopback gateways (pending-key capabilities)                                                                    |
+| 0.3             | v0.3.0 or later for browser pages and public gateways; a release after v0.3.1 for loopback gateways (pending-key capabilities) and for namespace-hint site hosts (`<ns>-<hash32>`)                |
 | 0.1, 0.2        | v0.3.0 or later for browser pages and public gateways ([cross-origin reads](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#cross-origin-reads)); any loopback gateway from Node |
 
 CI runs the contract suite against the floor and the latest decdn release, with
@@ -141,7 +141,7 @@ A public gateway pays every pull with the capabilities its operator
 registered on its bare host (`GET /_delegate`, `PUT /_capability`), in the
 order a [loopback gateway](#loopback-gateway-node) pays with them, except that
 only a namespace pointer selects a namespace scope: a request on `<ns>.<host>`
-for the bundle the pointer names. `?ns=` and a `<ns>.<hash32>` label select
+for the bundle the pointer names. `?ns=` and a `<ns>-<hash32>` label select
 none there, since anyone can write them ([scope](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#scope)). When none can pay,
 a request fails with `PAYMENT_REQUIRED` (503, `retryAfterSecs` and
 `fallbackUri` set); a blob its cache holds whole is still served.
@@ -171,7 +171,7 @@ const r = await client.get("decdn:<64 hex>");
 
 Every registration states the content its capability pays for. `"any"` pays
 for any content. A namespace scope pays only for requests that name one of
-its namespaces (`?ns=<id>`, or the site label `<ns>.<hash32>.localhost`), and
+its namespaces (`?ns=<id>`, or the site label `<ns>-<hash32>.localhost`), and
 carries the pool owner's EIP-712 signature over
 `CapabilityScope(address signer,bytes32 poolId,uint256[] namespaces)` (domain
 `decdn-capability-scope`, version `1`, the chain id, and the PaymentPool as

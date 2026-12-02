@@ -136,13 +136,17 @@ describe.skipIf(run === undefined)("public gateway contract", () => {
     expect(await r.bytes()).toEqual(c.files["index.html"]);
   });
 
-  it("reads a manifest and an entry with a namespace hint", async () => {
-    const m = await client.manifest(`decdn:${c.bundle}/?ns=7`);
-    expect(m.hash).toBe(c.bundle);
-    const r = await client.get(`decdn:${c.bundle}/a.txt?ns=7`);
-    expect(r.verified).toBe(true);
-    expect(await r.bytes()).toEqual(c.files["a.txt"]);
-  });
+  // One-label namespace-hint site hosts, `<ns>-<hash32>`
+  // (decdn/decdn#2784), after v0.3.1.
+  if (shippedAfter("0.3.1")) {
+    it("reads a manifest and an entry with a namespace hint", async () => {
+      const m = await client.manifest(`decdn:${c.bundle}/?ns=7`);
+      expect(m.hash).toBe(c.bundle);
+      const r = await client.get(`decdn:${c.bundle}/a.txt?ns=7`);
+      expect(r.verified).toBe(true);
+      expect(await r.bytes()).toEqual(c.files["a.txt"]);
+    });
+  }
 
   it("cuts a window from a page its site answers whole", async () => {
     const whole = await (

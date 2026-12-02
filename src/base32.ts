@@ -51,3 +51,42 @@ export function base32ToHash(label: string): string | undefined {
   if ((buffer & ((1 << bits) - 1)) !== 0) return undefined;
   return toHex(out);
 }
+
+/**
+ * The largest namespace hint a site label carries. A hint of 10 digits, a
+ * `-` and the 52-character hash fill the 63-character DNS label limit.
+ */
+export const MAX_HINT = 9_999_999_999n;
+
+const HINT = /^[1-9][0-9]{0,9}$/;
+
+/**
+ * A bundle's site label, `[<ns>-]<hash32>`: one DNS label, so one wildcard
+ * certificate covers every site. Throws `CONFIG` for a hint above
+ * {@link MAX_HINT}, which no label holds.
+ */
+export function siteLabel(hash: string, namespace?: bigint): string {
+  const label = hashToBase32(hash);
+  if (namespace === undefined) return label;
+  if (namespace > MAX_HINT)
+    throw new DecdnError(
+      "CONFIG",
+      "a site host carries a namespace hint of at most 10 digits",
+    );
+  return `${namespace}-${label}`;
+}
+
+/** The bundle and namespace hint a canonical `[<ns>-]<hash32>` label names. */
+export function parseSiteLabel(
+  label: string,
+): { hash: string; namespace?: bigint } | undefined {
+  const dash = label.indexOf("-");
+  if (dash < 0) {
+    const hash = base32ToHash(label);
+    return hash === undefined ? undefined : { hash };
+  }
+  const ns = label.slice(0, dash);
+  const hash = base32ToHash(label.slice(dash + 1));
+  if (hash === undefined || !HINT.test(ns)) return undefined;
+  return { hash, namespace: BigInt(ns) };
+}
