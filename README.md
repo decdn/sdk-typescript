@@ -105,7 +105,7 @@ Node.js 20.19 or later, and evergreen browsers.
 
 | `@decdn/client` | `decdn gateway`                                                                                                                                                                                   |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0.3             | v0.3.0 or later for browser pages and public gateways; a release after v0.3.1 for loopback gateways (pending-key capabilities)                                                                    |
+| 0.3             | v0.3.0 or later for browser pages and public gateways; a release after v0.3.1 for loopback gateways (pending-key capabilities) and for namespace-hint site hosts (`<ns>-<hash32>`)                |
 | 0.1, 0.2        | v0.3.0 or later for browser pages and public gateways ([cross-origin reads](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#cross-origin-reads)); any loopback gateway from Node |
 
 CI runs the contract suite against the floor and the latest decdn release, with
