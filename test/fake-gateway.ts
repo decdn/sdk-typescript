@@ -125,6 +125,19 @@ function window(
 
 /** The largest API body the gateway reads (64 KiB). */
 const MAX_BODY = 64 * 1024;
+
+/** The largest namespace hint a site label carries: 10 digits. */
+const MAX_HINT = 9_999_999_999n;
+
+/** The bundle and hint a canonical `[<ns>-]<hash32>` site label names. */
+function siteLabel(
+  label: string,
+): { hash: string; namespace?: bigint } | undefined {
+  const m = /^(?:([1-9][0-9]{0,9})-)?([a-z2-7]{52})$/.exec(label);
+  const hash = m === null ? undefined : base32ToHash(m[2] ?? "");
+  if (m === null || hash === undefined) return undefined;
+  return m[1] === undefined ? { hash } : { hash, namespace: BigInt(m[1]) };
+}
 /** The gateway API's paths, answered on the bare host alone. */
 const API_PATHS = ["/_delegate", "/_capability", "/_status", "/_pointer"];
 
@@ -435,30 +448,17 @@ export class FakeGateway {
     let site:
       { hash: string; namespace?: bigint; pointer?: bigint } | undefined;
     if (labels !== undefined) {
-      const parts = labels.split(".");
-      const hash =
-        parts.length <= 2
-          ? base32ToHash(parts[parts.length - 1] ?? "")
-          : undefined;
-      const ns =
-        parts.length === 2
-          ? parts[0]
-          : parts.length === 1 && hash === undefined
-            ? parts[0]
-            : undefined;
-      const nsOk = ns === undefined || /^[1-9][0-9]*$/.test(ns);
-      if (hash !== undefined && nsOk) {
-        site = ns === undefined ? { hash } : { hash, namespace: BigInt(ns) };
-      } else if (
+      site = siteLabel(labels);
+      if (
+        site === undefined &&
         this.mode === "public" &&
-        parts.length === 1 &&
-        ns !== undefined &&
-        nsOk
+        /^[1-9][0-9]*$/.test(labels)
       ) {
-        const root = this.pointers.get(BigInt(ns));
+        const ns = BigInt(labels);
+        const root = this.pointers.get(ns);
         if (root === undefined)
           return text(404, `namespace ${ns} has no pointer on this gateway\n`);
-        site = { hash: root, namespace: BigInt(ns), pointer: BigInt(ns) };
+        site = { hash: root, namespace: ns, pointer: ns };
       }
     }
     if (site === undefined && !bare) return text(403, "unknown Host\n");
@@ -502,14 +502,7 @@ export class FakeGateway {
     }
     if (host === this.host || host === this.suffix) return true;
     if (!host.endsWith(`.${this.suffix}`)) return false;
-    const labels = host.slice(0, -this.suffix.length - 1).split(".");
-    const [first = "", second] = labels;
-    if (labels.length === 1) return base32ToHash(first) !== undefined;
-    return (
-      labels.length === 2 &&
-      /^[1-9][0-9]*$/.test(first) &&
-      base32ToHash(second ?? "") !== undefined
-    );
+    return siteLabel(host.slice(0, -this.suffix.length - 1)) !== undefined;
   }
 
   /**
@@ -600,10 +593,7 @@ export class FakeGateway {
       (this.mode === "public" ||
         req.headers.get("sec-fetch-mode") === "navigate");
     if (toSite) {
-      return new Response(null, {
-        status: 302,
-        headers: { location: this.siteLocation(uri) },
-      });
+      return this.toSite(uri);
     }
     if (req.method === "HEAD") return this.headBlob(uri);
     return this.serve(uri, "bare", req.headers.get("range"));
@@ -785,22 +775,31 @@ export class FakeGateway {
   }
 
   /**
-   * The URL of `uri` on its bundle's site. With `directory`, `uri` names a
-   * directory's `index.html`, and the URL is the directory itself.
+   * A redirect to `uri` on its bundle's site, or 400 for a namespace hint no
+   * site label holds. With `directory`, `uri` names a directory's
+   * `index.html`, and the target is the directory itself.
    */
-  private siteLocation(uri: DecdnUri, directory = false): string {
+  private toSite(uri: DecdnUri, directory = false): Response {
+    if (uri.namespace !== undefined && uri.namespace > MAX_HINT)
+      return text(
+        400,
+        "a site host carries a namespace hint of at most 10 digits\n",
+      );
     const label = hashToBase32(uri.hash);
     const host =
       uri.namespace === undefined
         ? `${label}.${this.suffix}`
-        : `${uri.namespace}.${label}.${this.suffix}`;
+        : `${uri.namespace}-${label}.${this.suffix}`;
     const path = formatUri({
       hash: uri.hash,
       kind: uri.kind,
       ...(uri.path === undefined ? {} : { path: uri.path }),
     }).slice("decdn:".length + 64);
     const at = directory ? path.slice(0, -"index.html".length) : path;
-    return `http://${host}${at}`;
+    return new Response(null, {
+      status: 302,
+      headers: { location: `http://${host}${at}` },
+    });
   }
 
   private async site(
@@ -861,10 +860,7 @@ export class FakeGateway {
         // A HEAD or a navigation (no Sec-Fetch-Mode, or navigate) of a
         // bundle or an entry redirects to its site, a directory to the
         // directory, without reading the manifest or charging.
-        response = new Response(null, {
-          status: 302,
-          headers: { location: this.siteLocation(uri, directory) },
-        });
+        response = this.toSite(uri, directory);
       } else if (req.method === "HEAD") {
         response = this.headBlob(uri, pointer);
       } else {

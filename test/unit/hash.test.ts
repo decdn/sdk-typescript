@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MAX_HINT, parseSiteLabel, siteLabel } from "../../src/base32.js";
 import { base32ToHash, blake3Hex, hashToBase32 } from "../../src/index.js";
 
 // BLAKE3 of the empty input and of "abc", from the reference test vectors.
@@ -39,6 +40,34 @@ describe("site labels", () => {
       `${"7".repeat(51)}r`,
     ]) {
       expect(base32ToHash(bad), bad).toBeUndefined();
+    }
+  });
+
+  it("carry a namespace hint in the same label, up to 10 digits", () => {
+    const label = hashToBase32(ABC);
+    for (const namespace of [undefined, 7n, MAX_HINT]) {
+      const site = siteLabel(ABC, namespace);
+      expect(parseSiteLabel(site), site).toEqual(
+        namespace === undefined ? { hash: ABC } : { hash: ABC, namespace },
+      );
+    }
+    expect(siteLabel(ABC, 7n)).toBe(`7-${label}`);
+    // The longest hint fills the 63-character DNS label limit.
+    expect(siteLabel(ABC, MAX_HINT)).toHaveLength(63);
+    expect(() => siteLabel(ABC, MAX_HINT + 1n)).toThrow(
+      "a site host carries a namespace hint of at most 10 digits",
+    );
+    for (const bad of [
+      `0-${label}`,
+      `07-${label}`,
+      `x-${label}`,
+      `-${label}`,
+      `1-2-${label}`,
+      `7.${label}`,
+      `${MAX_HINT + 1n}-${label}`,
+      `7-${label.toUpperCase()}`,
+    ]) {
+      expect(parseSiteLabel(bad), bad).toBeUndefined();
     }
   });
 });
