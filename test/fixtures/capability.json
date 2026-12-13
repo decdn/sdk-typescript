@@ -1,9 +1,37 @@
 {
-  "comment": "Pinned by https://github.com/decdn/decdn/blob/main/crates/incentive/src/capability_grant/tests.rs a_fixed_grant_encodes_to_a_pinned_token",
-  "token": "dcap1:IBEiM0RVZneImQCqu8zd7v8AESIzRFVmd4iZqrvM3e7_FAAAAAAAAAAAAAAAAAAAAAAAAAChgK3iBIDm_okHQQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9A",
+  "comment": "The dcap1: test vectors of https://github.com/decdn/decdn/blob/main/adr/003-payments.md#capability-token-dcap1, pinned by decdn's crates/incentive/src/capability_grant/tests.rs and by sdk-python's tests/fixtures/capability.json",
+  "privateKey": "0x2222222222222222222222222222222222222222222222222222222222222222",
+  "owner": "0x1563915e194D8CfBA1943570603F7606A3115508",
+  "domain": {
+    "name": "PaymentPool",
+    "version": "1",
+    "chainId": "421614",
+    "verifyingContract": "0x0000000000000000000000000000000000001234"
+  },
+  "typehash": "0xad7f5c3832b3eb366788db1340941413b188f22047fda971d094b8212a812642",
+  "domainSeparator": "0x014d43ca65e1ecf217f0bd7807af8e38f718c97ff640eb55a48f829136ecd34b",
   "poolId": "0x11223344556677889900aabbccddeeff00112233445566778899aabbccddeeff",
   "signer": "0x00000000000000000000000000000000000000a1",
   "spendingCap": "10000000",
-  "expiry": "1900000000",
-  "ownerSignature": "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+  "vectors": [
+    {
+      "expiry": "1900000000",
+      "structHash": "0x1c0c60fab0c2c1a189413e6d53e5d8862bea6ed0b40b9b87f72e22c78617f0f3",
+      "digest": "0xbf282eeb39df6de4a401d1e0d6d7fce7f3b3c75e26d510b7811c68a2357d8af2",
+      "signature": "0x61b59bacc92e68dfe92f56fcbfaf6c4cf6ca5235b2bf6a6e36e1a4ee7029ecaf1554d639772c8c23560656e22d11aa0c37bdef7cf269b61d93ebee1958015b0d1b",
+      "token": "dcap1:ESIzRFVmd4iZAKq7zN3u_wARIjNEVWZ3iJmqu8zd7v8AAAAAAAAAAAAAAAAAAAAAAAAAoQAAAAAAmJaAAAAAAHE_swBhtZusyS5o3-kvVvy_r2xM9spSNbK_am424aTucCnsrxVU1jl3LIwjVgZW4i0Rqgw3ve988mm2HZPr7hlYAVsNGw"
+    },
+    {
+      "expiry": "1900000001",
+      "structHash": "0x88d8ac6a7aafebe79209aa4ef1449dd5fa289ca5c5acfbee0d4d65104f338098",
+      "digest": "0xf57344a39c94884c08b91fda57db455406b9a8d6520c32f019ef9556c4b341be",
+      "signature": "0x1198e313cef1b4f8c8772d7dc77c6efe20fb8e38fdbbb30d92bb8b478e6803bf5af0098949e7547d9ccc1c3e44159db34c80ec4de0c53fa5aa77d10795e85f551c",
+      "token": "dcap1:ESIzRFVmd4iZAKq7zN3u_wARIjNEVWZ3iJmqu8zd7v8AAAAAAAAAAAAAAAAAAAAAAAAAoQAAAAAAmJaAAAAAAHE_swERmOMTzvG0-Mh3LX3HfG7-IPuOOP27sw2Su4tHjmgDv1rwCYlJ51R9nMwcPkQVnbNMgOxN4MU_pap30QeV6F9VHA"
+    }
+  ],
+  "highS": {
+    "comment": "Vector 1 with s' = n - s and v 27 -> 28: a decoder rejects the token, and an encoder given the signature writes vector 1's token",
+    "signature": "0x61b59bacc92e68dfe92f56fcbfaf6c4cf6ca5235b2bf6a6e36e1a4ee7029ecafeaab29c688d373dca9f9a91dd2ee55f282f0ed69bcdeea1e2be670737834e6341c",
+    "token": "dcap1:ESIzRFVmd4iZAKq7zN3u_wARIjNEVWZ3iJmqu8zd7v8AAAAAAAAAAAAAAAAAAAAAAAAAoQAAAAAAmJaAAAAAAHE_swBhtZusyS5o3-kvVvy_r2xM9spSNbK_am424aTucCnsr-qrKcaI03PcqfmpHdLuVfKC8O1pvN7qHivmcHN4NOY0HA"
+  }
 }

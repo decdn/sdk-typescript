@@ -1,15 +1,8 @@
-// `dcap1:` tokens for tests, in the layout `parseCapability` reads
-// (src/capability.ts), with a dummy owner signature.
+// `dcap1:` tokens for tests, minted through the public encoder with a dummy
+// owner signature (r = 1, s = 1, v = 27) that parses but recovers no owner.
+import { encodeCapability } from "../../src/index.js";
 
-function varint(n: bigint): number[] {
-  const out: number[] = [];
-  do {
-    const b = Number(n & 0x7fn);
-    n >>= 7n;
-    out.push(n === 0n ? b : b | 0x80);
-  } while (n !== 0n);
-  return out;
-}
+const DUMMY_SIGNATURE = `0x${"00".repeat(31)}01${"00".repeat(31)}011b`;
 
 /** A `dcap1:` token for `pool` (`0x` + 64 hex) issued to `signer` (`0x` + 40 hex). */
 export function dcap(args: {
@@ -18,16 +11,11 @@ export function dcap(args: {
   cap?: bigint;
   expiry?: bigint;
 }): string {
-  const hex = (s: string) => [...Buffer.from(s.slice(2), "hex")];
-  const bytes = [
-    32,
-    ...hex(args.pool),
-    20,
-    ...hex(args.signer),
-    ...varint(args.cap ?? 1_000_000n),
-    ...varint(args.expiry ?? 1_900_000_000n),
-    65,
-    ...new Array<number>(65).fill(1),
-  ];
-  return `dcap1:${Buffer.from(bytes).toString("base64url")}`;
+  return encodeCapability({
+    poolId: args.pool,
+    signer: args.signer,
+    spendingCap: args.cap ?? 1_000_000n,
+    expiry: args.expiry ?? 1_900_000_000n,
+    ownerSignature: DUMMY_SIGNATURE,
+  });
 }

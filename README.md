@@ -71,6 +71,7 @@ wallet library.
 - [Verification](#verification)
 - [Errors](#errors)
 - [Namespace pointers](#namespace-pointers)
+- [Capability tokens](#capability-tokens)
 - [API at a glance](#api-at-a-glance)
 - [Development](#development)
 - [License](#license)
@@ -103,10 +104,10 @@ bundles and their manifests are
 
 Node.js 20.19 or later, and evergreen browsers.
 
-| `@decdn/client` | `decdn gateway`                                                                                                                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0.3             | v0.3.0 or later for browser pages and public gateways; a release after v0.3.1 for loopback gateways (pending-key capabilities) and for namespace-hint site hosts (`<ns>-<hash32>`)                |
-| 0.1, 0.2        | v0.3.0 or later for browser pages and public gateways ([cross-origin reads](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#cross-origin-reads)); any loopback gateway from Node |
+| `@decdn/client` | `decdn gateway`                                                                                                                                                                                                         |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.3             | v0.3.0 or later for browser pages and public gateways; a release after v0.3.1 for loopback gateways (pending-key capabilities, and the fixed-layout `dcap1:` token) and for namespace-hint site hosts (`<ns>-<hash32>`) |
+| 0.1, 0.2        | v0.3.0 or later for browser pages and public gateways ([cross-origin reads](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#cross-origin-reads)); any loopback gateway from Node                       |
 
 CI runs the contract suite against the floor and the latest decdn release, with
 each release's signed binaries ([CONTRIBUTING.md](CONTRIBUTING.md#release-gateways)).
@@ -196,7 +197,8 @@ namespace is paid only by an `"any"` capability
 pay, content the gateway must pull fails with `PAYMENT_REQUIRED`; a blob its
 cache holds whole is served at no cost. The gateway keeps its keys and
 capabilities in memory, so a restart loses them. A `dcap1:` token decodes
-offline with `parseCapability`.
+offline with `parseCapability`, and a pool owner mints one with
+`encodeCapability` ([Capability tokens](#capability-tokens)).
 
 A loopback gateway takes no credential. Every request it answers passes a
 browser-header gate instead, so a web page on another origin cannot spend its
@@ -300,6 +302,56 @@ The pointer is EIP-712 typed data (`pointerTypedData` gives it to a wallet),
 above the last one it holds from the same signer. The chain id and registry
 are the deployment the gateway verifies against.
 
+## Capability tokens
+
+A `dcap1:` token carries a pool owner's grant to a delegate signer: the pool,
+the signer, a cumulative spending cap in USDC base units, a Unix-seconds
+expiry, and the owner's EIP-712 signature over the four terms. Its layout is
+fixed: `dcap1:` and 178 base64url characters, which decode to 133 bytes
+([capability token](https://github.com/decdn/decdn/blob/main/adr/003-payments.md#capability-token-dcap1)).
+A publisher's backend mints a token with any EIP-712 signer and
+`encodeCapability`, for example with viem:
+
+```ts
+import { encodeCapability } from "@decdn/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const owner = privateKeyToAccount("0x..."); // the pool owner
+const grant = {
+  poolId: "0x<64 hex>",
+  signer: "0x<40 hex>", // the delegate: a gateway's key from delegate()
+  spendingCap: 10_000_000n, // 10 USDC
+  expiry: BigInt(Math.floor(Date.now() / 1000) + 86_400),
+} as const;
+const ownerSignature = await owner.signTypedData({
+  domain: {
+    name: "PaymentPool",
+    version: "1",
+    chainId: 421614n,
+    verifyingContract: "0x...", // the PaymentPool
+  },
+  types: {
+    Capability: [
+      { name: "signer", type: "address" },
+      { name: "spendingCap", type: "uint256" },
+      { name: "poolId", type: "bytes32" },
+      { name: "expiry", type: "uint64" },
+    ],
+  },
+  primaryType: "Capability",
+  message: grant,
+});
+const token = encodeCapability({ ...grant, ownerSignature }); // "dcap1:..."
+```
+
+`encodeCapability` takes a signature whose `v` is 0, 1, 27 or 28 and writes
+27 or 28; it writes a high `s` as `n − s`, with `v` flipped, so each grant
+has one token. `parseCapability` takes only that token: a `v` other than 27
+or 28, a high `s`, a payload that is not 133 bytes, padding, whitespace or
+any character outside base64url is `BAD_CAPABILITY`. It does not trim, and it
+does not check the signature: the gateway recovers the owner, and the pool
+checks it on-chain.
+
 ## API at a glance
 
 | Export                                                                          | What it does                                                                                                                                                                                                          |
@@ -317,7 +369,7 @@ are the deployment the gateway verifies against.
 | `parseUri`, `formatUri`                                                         | Parse and canonically format a `decdn:` URI, following the Rust client's grammar exactly (`BAD_URI` on anything it refuses)                                                                                           |
 | `hashToBase32`, `base32ToHash`                                                  | A hash to and from its site label                                                                                                                                                                                     |
 | `blake3Hex`, `createBlake3`                                                     | BLAKE3, one-shot and incremental                                                                                                                                                                                      |
-| `parseManifest`, `parseCapability`                                              | Decodes a v1 bundle manifest, checking its hash when given one; decodes a `dcap1:` token without checking its signature                                                                                               |
+| `parseManifest`, `parseCapability`, `encodeCapability`                          | Decodes a v1 bundle manifest, checking its hash when given one; decodes a `dcap1:` token without checking its signature; encodes a grant and its owner's signature as a `dcap1:` token                                |
 | `DecdnError`                                                                    | Every failure, with a stable `code` ([Errors](#errors))                                                                                                                                                               |
 
 Namespaces, sequence numbers, caps and expiries are `bigint`.
