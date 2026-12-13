@@ -30,7 +30,7 @@ export type DecdnErrorCode =
   | "BAD_CAPABILITY"
   /** The gateway could not be reached. */
   | "NETWORK"
-  /** The client is not set up for the call, or the call cannot be honoured as asked. */
+  /** The client is not set up for the call, or the call cannot be honoured as asked, or `encodeCapability` was given a grant out of shape. */
   | "CONFIG"
   /** A status, or a success body, the gateway contract does not name. */
   | "HTTP";

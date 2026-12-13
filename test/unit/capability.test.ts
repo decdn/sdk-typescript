@@ -127,6 +127,8 @@ describe("encodeCapability", () => {
     expect(encodeCapability(terms(v1))).toBe(v1.token);
     expect(encodeCapability(terms(v2))).toBe(v2.token);
     expect(v1.token).toHaveLength(PREFIX.length + 178);
+    // The last character holds the low 2 bits of byte 132 (v) and 4 zero
+    // bits: v = 27 ends in `w`, v = 28 in `A`.
     expect(v1.token.at(-1)).toBe("w");
     expect(v2.token.at(-1)).toBe("A");
   });
@@ -144,6 +146,12 @@ describe("encodeCapability", () => {
     expect(
       encodeCapability(terms({ ...v1, signature: fixture.highS.signature })),
     ).toBe(v1.token);
+    const s2 = BigInt(`0x${v2.signature.slice(66, 130)}`);
+    expect(
+      encodeCapability(
+        terms({ ...v2, signature: withV(withS(v2.signature, N - s2), 27) }),
+      ),
+    ).toBe(v2.token);
   });
 
   it("keeps s = n/2 and flips s = n/2 + 1", () => {
@@ -254,10 +262,11 @@ describe("parseCapability", () => {
     }
   });
 
-  it("rejects a payload that is not 133 bytes", () => {
+  it("rejects a body whose length is not that of 133 bytes", () => {
     expect(bad(`${PREFIX}${body1.slice(0, 176)}`).message).toMatch(
       /132 bytes, not 133/,
     );
+    // 177 characters (177 mod 4 = 1) is no base64url length at all.
     expect(bad(`${PREFIX}${body1.slice(0, 177)}`).message).toMatch(/base64url/);
     expect(bad(`${v1.token}A`).message).toMatch(/134 bytes, not 133/);
     expect(bad(PREFIX).message).toMatch(/0 bytes, not 133/);

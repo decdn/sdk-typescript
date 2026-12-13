@@ -10,7 +10,7 @@
 //       60    8  expiry       u64 big-endian, Unix seconds
 //       68   65  signature    r (32) ‖ s (32) ‖ v (1)
 //
-// The decoder is strict, so each grant has exactly one token: `v` is 27 or 28,
+// The decoder is strict, so each signature has exactly one token: `v` is 27 or 28,
 // `s` is low (s ≤ n/2), and the decoder trims nothing. The encoder is lenient:
 // it takes `v` ∈ {0, 1, 27, 28}, writes 27 or 28, and turns a high `s` into
 // n − s with `v` flipped.
@@ -22,7 +22,6 @@ const PREFIX = "dcap1:";
 const B64URL =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const TOKEN_BYTES = 133;
-const BODY_CHARS = 178;
 const SIG_AT = 68;
 const N = secp256k1.Point.CURVE().n;
 const HALF_N = N >> 1n;
@@ -101,7 +100,7 @@ export function parseCapability(token: string): Capability {
   }
   const body = token.slice(PREFIX.length);
   const bytes = fromBase64Url(body);
-  if (body.length !== BODY_CHARS || bytes.length !== TOKEN_BYTES) {
+  if (bytes.length !== TOKEN_BYTES) {
     throw bad(
       `capability token payload is ${bytes.length} bytes, not ${TOKEN_BYTES}`,
     );
