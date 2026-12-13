@@ -26,11 +26,11 @@ export type DecdnErrorCode =
   | "TRUNCATED"
   /** A bundle manifest that does not parse. */
   | "MALFORMED_MANIFEST"
-  /** A `dcap1:` capability token that does not decode: no `dcap1:` prefix, a body that is not base64url, a payload that is not 133 bytes, or a signature whose `v` is not 27 or 28 or whose `s` is high. */
+  /** A `dcap1:` capability token that does not decode: no `dcap1:` prefix, a body that is not base64url, a payload that is not 133 bytes, or a signature whose `v` is not 27 or 28 or whose `s` is high; or grant terms or a signature that `encodeCapability` cannot write. */
   | "BAD_CAPABILITY"
   /** The gateway could not be reached. */
   | "NETWORK"
-  /** The client is not set up for the call, or the call cannot be honoured as asked, or `encodeCapability` was given a grant out of shape. */
+  /** The client is not set up for the call, or the call cannot be honoured as asked. */
   | "CONFIG"
   /** A status, or a success body, the gateway contract does not name. */
   | "HTTP";

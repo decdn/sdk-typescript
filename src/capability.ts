@@ -45,10 +45,6 @@ function bad(message: string): DecdnError {
   return new DecdnError("BAD_CAPABILITY", message);
 }
 
-function badInput(message: string): DecdnError {
-  return new DecdnError("CONFIG", message);
-}
-
 function fromBase64Url(body: string): Uint8Array {
   const out: number[] = [];
   let buffer = 0;
@@ -129,7 +125,7 @@ function hexField(value: unknown, len: number, what: string): Uint8Array {
       ? fromHex(value.slice(2))
       : undefined;
   if (bytes?.length !== len) {
-    throw badInput(`${what} is 0x and ${2 * len} hex characters`);
+    throw bad(`${what} is 0x and ${2 * len} hex characters`);
   }
   return bytes;
 }
@@ -146,7 +142,7 @@ function scalarBytes(n: bigint): Uint8Array {
 
 function u64Field(value: unknown, what: string): bigint {
   if (typeof value !== "bigint" || value < 0n || value > U64_MAX) {
-    throw badInput(`${what} is a u64 bigint`);
+    throw bad(`${what} is a u64 bigint`);
   }
   return value;
 }
@@ -158,11 +154,12 @@ function u64Field(value: unknown, what: string): bigint {
  * (domain `PaymentPool`, version `1`, the chain id, and the PaymentPool as
  * verifying contract), as viem's `signTypedData` returns it. `v` may be 0, 1,
  * 27 or 28; the token holds 27 or 28. A high `s` is written as n − s, with `v`
- * flipped. Throws `CONFIG` for a field out of shape.
+ * flipped. Throws `BAD_CAPABILITY` for terms or a signature it cannot
+ * write, naming the field.
  */
 export function encodeCapability(grant: Capability): string {
   if (typeof grant !== "object" || grant === null) {
-    throw badInput("a grant is an object with the five capability fields");
+    throw bad("a grant is an object with the five capability fields");
   }
   const sig = hexField(grant.ownerSignature, 65, "ownerSignature");
   const raw = sig[64];
@@ -170,12 +167,12 @@ export function encodeCapability(grant: Capability): string {
   if (raw === 0 || raw === 1) parity = raw;
   else if (raw === 27 || raw === 28) parity = raw - 27;
   else {
-    throw badInput(`ownerSignature has v = ${String(raw)}, not 0, 1, 27 or 28`);
+    throw bad(`ownerSignature has v = ${String(raw)}, not 0, 1, 27 or 28`);
   }
   const r = scalar(sig.subarray(0, 32));
-  if (r === 0n || r >= N) throw badInput("ownerSignature has r out of range");
+  if (r === 0n || r >= N) throw bad("ownerSignature has r out of range");
   let s = scalar(sig.subarray(32, 64));
-  if (s === 0n || s >= N) throw badInput("ownerSignature has s out of range");
+  if (s === 0n || s >= N) throw bad("ownerSignature has s out of range");
   if (s > HALF_N) {
     s = N - s;
     parity ^= 1;

@@ -90,12 +90,12 @@ function bad(token: string): DecdnError {
   throw new Error(`decoded: ${JSON.stringify(token)}`);
 }
 
-function badInput(grant: Capability): DecdnError {
+function badGrant(grant: Capability): DecdnError {
   try {
     encodeCapability(grant);
   } catch (e) {
     expect(e).toBeInstanceOf(DecdnError);
-    expect((e as DecdnError).code).toBe("CONFIG");
+    expect((e as DecdnError).code).toBe("BAD_CAPABILITY");
     return e as DecdnError;
   }
   throw new Error(`encoded: ${JSON.stringify(grant, (_, v) => String(v))}`);
@@ -185,7 +185,7 @@ describe("encodeCapability", () => {
     const sig = good.ownerSignature;
     for (const v of [2, 26, 29, 37]) {
       expect(
-        badInput({ ...good, ownerSignature: withV(sig, v) }).message,
+        badGrant({ ...good, ownerSignature: withV(sig, v) }).message,
       ).toMatch(/^ownerSignature has v = /);
     }
     for (const ownerSignature of [
@@ -194,36 +194,36 @@ describe("encodeCapability", () => {
       sig.slice(2),
       `${sig.slice(0, -4)}zz1b`,
     ]) {
-      expect(badInput({ ...good, ownerSignature }).message).toMatch(
+      expect(badGrant({ ...good, ownerSignature }).message).toMatch(
         /^ownerSignature is 0x and 130 hex/,
       );
     }
     for (const r of [0n, N]) {
       expect(
-        badInput({ ...good, ownerSignature: `0x${hex64(r)}${sig.slice(66)}` })
+        badGrant({ ...good, ownerSignature: `0x${hex64(r)}${sig.slice(66)}` })
           .message,
       ).toMatch(/^ownerSignature has r out of range/);
     }
     for (const s of [0n, N]) {
       expect(
-        badInput({ ...good, ownerSignature: withS(sig, s) }).message,
+        badGrant({ ...good, ownerSignature: withS(sig, s) }).message,
       ).toMatch(/^ownerSignature has s out of range/);
     }
     for (const poolId of [good.poolId.slice(0, -2), `0x${"zz".repeat(32)}`]) {
-      expect(badInput({ ...good, poolId }).message).toMatch(/^poolId is 0x/);
+      expect(badGrant({ ...good, poolId }).message).toMatch(/^poolId is 0x/);
     }
-    expect(badInput({ ...good, signer: `${good.signer}00` }).message).toMatch(
+    expect(badGrant({ ...good, signer: `${good.signer}00` }).message).toMatch(
       /^signer is 0x/,
     );
     for (const spendingCap of [-1n, 1n << 64n, 10 as unknown as bigint]) {
-      expect(badInput({ ...good, spendingCap }).message).toMatch(
+      expect(badGrant({ ...good, spendingCap }).message).toMatch(
         /^spendingCap is a u64/,
       );
     }
     for (const expiry of [-1n, 1n << 64n, 1_900_000_000 as unknown as bigint]) {
-      expect(badInput({ ...good, expiry }).message).toMatch(/^expiry is a u64/);
+      expect(badGrant({ ...good, expiry }).message).toMatch(/^expiry is a u64/);
     }
-    expect(badInput(null as unknown as Capability).message).toMatch(
+    expect(badGrant(null as unknown as Capability).message).toMatch(
       /^a grant is an object/,
     );
   });
