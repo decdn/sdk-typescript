@@ -96,7 +96,7 @@ function scalar(bytes: Uint8Array): bigint {
  * `v` 27 or 28 and a low `s`. The token is read as given: trim it first.
  */
 export function parseCapability(token: string): Capability {
-  if (!token.startsWith(PREFIX)) {
+  if (typeof token !== "string" || !token.startsWith(PREFIX)) {
     throw bad("not a dcap1 capability token (missing the `dcap1:` prefix)");
   }
   const body = token.slice(PREFIX.length);
@@ -135,6 +135,16 @@ function hexField(value: unknown, len: number, what: string): Uint8Array {
   return bytes;
 }
 
+/** `n`, which is below 2^256, as 32 big-endian bytes. */
+function scalarBytes(n: bigint): Uint8Array {
+  const out = new Uint8Array(32);
+  for (let i = 31; i >= 0; i--) {
+    out[i] = Number(n & 0xffn);
+    n >>= 8n;
+  }
+  return out;
+}
+
 function u64Field(value: unknown, what: string): bigint {
   if (typeof value !== "bigint" || value < 0n || value > U64_MAX) {
     throw badInput(`${what} is a u64 bigint`);
@@ -152,12 +162,19 @@ function u64Field(value: unknown, what: string): bigint {
  * flipped. Throws `CONFIG` for a field out of shape.
  */
 export function encodeCapability(grant: Capability): string {
+  if (typeof grant !== "object" || grant === null) {
+    throw badInput("a grant is an object with the five capability fields");
+  }
   const sig = hexField(grant.ownerSignature, 65, "ownerSignature");
-  const raw = sig[64] ?? 0;
+  const raw = sig[64];
   let parity: number;
   if (raw === 0 || raw === 1) parity = raw;
   else if (raw === 27 || raw === 28) parity = raw - 27;
-  else throw badInput(`ownerSignature has v = ${raw}, not 0, 1, 27 or 28`);
+  else {
+    throw badInput(`ownerSignature has v = ${String(raw)}, not 0, 1, 27 or 28`);
+  }
+  const r = scalar(sig.subarray(0, 32));
+  if (r === 0n || r >= N) throw badInput("ownerSignature has r out of range");
   let s = scalar(sig.subarray(32, 64));
   if (s === 0n || s >= N) throw badInput("ownerSignature has s out of range");
   if (s > HALF_N) {
@@ -172,10 +189,7 @@ export function encodeCapability(grant: Capability): string {
   view.setBigUint64(52, u64Field(grant.spendingCap, "spendingCap"), false);
   view.setBigUint64(60, u64Field(grant.expiry, "expiry"), false);
   bytes.set(sig.subarray(0, 32), SIG_AT);
-  bytes.set(
-    hexField(`0x${s.toString(16).padStart(64, "0")}`, 32, "s"),
-    SIG_AT + 32,
-  );
+  bytes.set(scalarBytes(s), SIG_AT + 32);
   bytes[TOKEN_BYTES - 1] = 27 + parity;
   return `${PREFIX}${toBase64Url(bytes)}`;
 }

@@ -8,6 +8,7 @@ import {
   type Hex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { describe, expect, it } from "vitest";
 import {
   DecdnError,
@@ -18,6 +19,8 @@ import {
 import fixture from "../fixtures/capability.json" with { type: "json" };
 
 const PREFIX = "dcap1:";
+const N = secp256k1.Point.CURVE().n;
+const HALF_N = N >> 1n;
 const CAPABILITY_TYPE =
   "Capability(address signer,uint256 spendingCap,bytes32 poolId,uint64 expiry)";
 const domain = {
@@ -60,6 +63,20 @@ function message(expiry: bigint) {
 /** `sig` with its last byte, `v`, set to `v`. */
 function withV(sig: string, v: number): string {
   return `${sig.slice(0, -2)}${v.toString(16).padStart(2, "0")}`;
+}
+
+const hex64 = (n: bigint) => n.toString(16).padStart(64, "0");
+
+/** `sig` with its `s` set to `s`. */
+function withS(sig: string, s: bigint): string {
+  return `${sig.slice(0, 66)}${hex64(s)}${sig.slice(-2)}`;
+}
+
+/** Vector 1's token with its signature's `s` (bytes 100-131) set to `s`. */
+function tokenWithS(s: bigint): string {
+  const bytes = Buffer.from(body1, "base64url");
+  bytes.set(Buffer.from(hex64(s), "hex"), 100);
+  return `${PREFIX}${bytes.toString("base64url")}`;
 }
 
 function bad(token: string): DecdnError {
@@ -129,28 +146,78 @@ describe("encodeCapability", () => {
     ).toBe(v1.token);
   });
 
+  it("keeps s = n/2 and flips s = n/2 + 1", () => {
+    const sig = v1.signature;
+    expect(
+      parseCapability(
+        encodeCapability(terms({ ...v1, signature: withS(sig, HALF_N) })),
+      ).ownerSignature,
+    ).toBe(withS(sig, HALF_N));
+    expect(
+      parseCapability(
+        encodeCapability(terms({ ...v1, signature: withS(sig, HALF_N + 1n) })),
+      ).ownerSignature,
+    ).toBe(withV(withS(sig, N - HALF_N - 1n), 28));
+  });
+
+  it("encodes mixed-case hex to the same token", () => {
+    const grant = terms(v1);
+    expect(
+      encodeCapability({
+        ...grant,
+        poolId: `0x${grant.poolId.slice(2).toUpperCase()}`,
+        signer: `0x${grant.signer.slice(2).toUpperCase()}`,
+        ownerSignature: `0x${grant.ownerSignature.slice(2).toUpperCase()}`,
+      }),
+    ).toBe(v1.token);
+  });
+
   it("refuses a field out of shape", () => {
     const good = terms(v1);
+    const sig = good.ownerSignature;
     for (const v of [2, 26, 29, 37]) {
       expect(
-        badInput({ ...good, ownerSignature: withV(good.ownerSignature, v) })
-          .message,
-      ).toMatch(/v = /);
+        badInput({ ...good, ownerSignature: withV(sig, v) }).message,
+      ).toMatch(/^ownerSignature has v = /);
     }
-    const r = "11".repeat(32);
     for (const ownerSignature of [
-      good.ownerSignature.slice(0, -2),
-      good.ownerSignature.slice(2),
-      `0x${r}${"00".repeat(32)}1b`,
-      `0x${r}${"ff".repeat(32)}1b`,
+      sig.slice(0, -2),
+      `${sig}1b`,
+      sig.slice(2),
+      `${sig.slice(0, -4)}zz1b`,
     ]) {
-      badInput({ ...good, ownerSignature });
+      expect(badInput({ ...good, ownerSignature }).message).toMatch(
+        /^ownerSignature is 0x and 130 hex/,
+      );
     }
-    badInput({ ...good, poolId: good.poolId.slice(0, -2) });
-    badInput({ ...good, signer: `${good.signer}00` });
-    badInput({ ...good, spendingCap: -1n });
-    badInput({ ...good, expiry: 1n << 64n });
-    badInput({ ...good, expiry: 1_900_000_000 as unknown as bigint });
+    for (const r of [0n, N]) {
+      expect(
+        badInput({ ...good, ownerSignature: `0x${hex64(r)}${sig.slice(66)}` })
+          .message,
+      ).toMatch(/^ownerSignature has r out of range/);
+    }
+    for (const s of [0n, N]) {
+      expect(
+        badInput({ ...good, ownerSignature: withS(sig, s) }).message,
+      ).toMatch(/^ownerSignature has s out of range/);
+    }
+    for (const poolId of [good.poolId.slice(0, -2), `0x${"zz".repeat(32)}`]) {
+      expect(badInput({ ...good, poolId }).message).toMatch(/^poolId is 0x/);
+    }
+    expect(badInput({ ...good, signer: `${good.signer}00` }).message).toMatch(
+      /^signer is 0x/,
+    );
+    for (const spendingCap of [-1n, 1n << 64n, 10 as unknown as bigint]) {
+      expect(badInput({ ...good, spendingCap }).message).toMatch(
+        /^spendingCap is a u64/,
+      );
+    }
+    for (const expiry of [-1n, 1n << 64n, 1_900_000_000 as unknown as bigint]) {
+      expect(badInput({ ...good, expiry }).message).toMatch(/^expiry is a u64/);
+    }
+    expect(badInput(null as unknown as Capability).message).toMatch(
+      /^a grant is an object/,
+    );
   });
 });
 
@@ -191,13 +258,18 @@ describe("parseCapability", () => {
     expect(bad(`${PREFIX}${body1.slice(0, 176)}`).message).toMatch(
       /132 bytes, not 133/,
     );
-    bad(`${PREFIX}${body1.slice(0, 177)}`);
+    expect(bad(`${PREFIX}${body1.slice(0, 177)}`).message).toMatch(/base64url/);
     expect(bad(`${v1.token}A`).message).toMatch(/134 bytes, not 133/);
     expect(bad(PREFIX).message).toMatch(/0 bytes, not 133/);
   });
 
   it("rejects a missing or foreign prefix", () => {
-    for (const token of [`DCAP1:${body1}`, ` ${v1.token}`, body1]) {
+    for (const token of [
+      `DCAP1:${body1}`,
+      ` ${v1.token}`,
+      body1,
+      undefined as unknown as string,
+    ]) {
       expect(bad(token).message).toMatch(/dcap1:/);
     }
   });
@@ -210,5 +282,9 @@ describe("parseCapability", () => {
       expect(bad(token).message).toMatch(new RegExp(`v = ${v},`));
     }
     expect(bad(fixture.highS.token).message).toMatch(/high s/);
+    expect(parseCapability(tokenWithS(HALF_N)).ownerSignature).toBe(
+      withS(v1.signature, HALF_N),
+    );
+    expect(bad(tokenWithS(HALF_N + 1n)).message).toMatch(/high s/);
   });
 });

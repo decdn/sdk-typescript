@@ -347,8 +347,9 @@ const token = encodeCapability({ ...grant, ownerSignature }); // "dcap1:..."
 `encodeCapability` takes a signature whose `v` is 0, 1, 27 or 28 and writes
 27 or 28; it writes a high `s` as `n − s`, with `v` flipped, so each grant
 has one token. `parseCapability` takes only that token: a `v` other than 27
-or 28, a high `s`, a payload that is not 133 bytes, padding, whitespace or
-any character outside base64url is `BAD_CAPABILITY`. It does not trim, and it
+or 28, a high `s`, a payload that is not 133 bytes, padding, whitespace,
+any character outside base64url, or a last character with non-zero trailing
+bits is `BAD_CAPABILITY`. It does not trim, and it
 does not check the signature: the gateway recovers the owner, and the pool
 checks it on-chain.
 
