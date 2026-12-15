@@ -165,9 +165,8 @@ describe.skipIf(run === undefined)("public gateway contract", () => {
     const r = await client.get(`decdn:${c.bundle}/index.html`, {
       verify: false,
     });
-    expect(r.headers.get("content-security-policy")).toContain(
-      "connect-src 'self'",
-    );
+    // A site is served as a web host serves one: no gateway policy.
+    expect(r.headers.get("content-security-policy")).toBeNull();
     expect(await r.text()).toContain(`/_decdn/${c.blob}`);
   });
 

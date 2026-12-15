@@ -832,10 +832,6 @@ export class FakeGateway {
         "a site answers only its own pages and top-level navigation\n",
       );
     }
-    const csp = {
-      "content-security-policy":
-        "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'self'",
-    };
     let response: Response;
     if (path.startsWith("/_decdn/")) {
       // A directory in a bundle (`<hash>/<dir>/`) names its `index.html`, as
@@ -893,7 +889,6 @@ export class FakeGateway {
               site.pointer,
             );
     }
-    for (const [k, v] of Object.entries(csp)) response.headers.set(k, v);
     return response;
   }
 
