@@ -106,6 +106,7 @@
     "publint": "^0.3.25",
     "typescript": "^6",
     "typescript-eslint": "^8.72.0",
+    "viem": "^2.58.13",
     "vitest": "^5.0.5"
   }
 }

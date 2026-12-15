@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { DecdnClient, DecdnError } from "../../src/index.js";
 import { EXPIRY_MARGIN_SECS, FakeGateway } from "../fake-gateway.js";
-import capability from "../fixtures/capability.json" with { type: "json" };
+import fixture from "../fixtures/capability.json" with { type: "json" };
 import { dcap } from "../support/dcap.js";
+
+// Vector 1 of the pinned `dcap1:` vectors, as one flat record.
+const capability = {
+  ...fixture,
+  ...(fixture.vectors[0] as (typeof fixture.vectors)[number]),
+};
 
 async function open(fake: FakeGateway) {
   return DecdnClient.open({ gatewayUrl: fake.url, fetch: fake.fetch });

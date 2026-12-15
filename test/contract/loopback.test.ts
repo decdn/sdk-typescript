@@ -96,7 +96,10 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
       // checks the key before the chain.
       const e = await failure(
         client.loopback.registerCapability({
-          capability: pinnedCapability.token,
+          capability: (
+            pinnedCapability
+              .vectors[0] as (typeof pinnedCapability.vectors)[number]
+          ).token,
           scope: "any",
         }),
       );

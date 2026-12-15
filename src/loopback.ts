@@ -12,9 +12,9 @@ import { namespaceId } from "./pointer.js";
 
 /**
  * The content a registered capability pays for: `"any"`, or only the
- * content of `namespaces`. A namespace scope carries the pool owner's EIP-712
+ * content of `namespaces`. A namespace scope carries an EIP-712
  * `CapabilityScope(address signer,bytes32 poolId,uint256[] namespaces)`
- * signature (domain `decdn-capability-scope`, version `1`, the chain id, and
+ * signature by the key that signed the capability (domain `decdn-capability-scope`, version `1`, the chain id, and
  * the PaymentPool as verifying contract), which the SDK passes through
  * ([scope](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#scope)).
  */
@@ -98,8 +98,8 @@ export class LoopbackApi {
    * pay for the content `scope` names. A key holds one capability per pool.
    * `CONFLICT` when the gateway does not hold the signer's key, or that key
    * already holds a capability from that pool; `UNPROCESSABLE` for a scope
-   * the gateway refuses, among them a namespace scope whose signature does
-   * not recover the pool's owner.
+   * the gateway refuses, among them a namespace scope that the capability's
+   * own signing key did not sign.
    */
   async registerCapability(args: {
     capability: string;

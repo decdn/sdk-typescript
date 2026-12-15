@@ -26,7 +26,7 @@ export type DecdnErrorCode =
   | "TRUNCATED"
   /** A bundle manifest that does not parse. */
   | "MALFORMED_MANIFEST"
-  /** A `dcap1:` capability token that does not decode. */
+  /** A `dcap1:` capability token that does not decode: no `dcap1:` prefix, a body that is not base64url, a payload that is not 133 bytes, or a signature whose `v` is not 27 or 28 or whose `s` is high; or grant terms or a signature that `encodeCapability` cannot write. */
   | "BAD_CAPABILITY"
   /** The gateway could not be reached. */
   | "NETWORK"

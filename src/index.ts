@@ -13,7 +13,11 @@ export {
   type ManifestChunk,
   type ManifestEntry,
 } from "./manifest.js";
-export { parseCapability, type Capability } from "./capability.js";
+export {
+  encodeCapability,
+  parseCapability,
+  type Capability,
+} from "./capability.js";
 export {
   DecdnClient,
   DecdnResponse,
