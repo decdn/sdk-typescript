@@ -165,10 +165,20 @@ describe.skipIf(run === undefined)("public gateway contract", () => {
     const r = await client.get(`decdn:${c.bundle}/index.html`, {
       verify: false,
     });
-    // A site is served as a web host serves one: no gateway policy.
-    expect(r.headers.get("content-security-policy")).toBeNull();
     expect(await r.text()).toContain(`/_decdn/${c.blob}`);
   });
+
+  // A site is served as a web host serves one, with no gateway policy
+  // (decdn/decdn#3194), after v0.3.1.
+  if (shippedAfter("0.3.1")) {
+    it("sets no content security policy on a site page", async () => {
+      const r = await client.get(`decdn:${c.bundle}/index.html`, {
+        verify: false,
+      });
+      expect(r.headers.get("content-security-policy")).toBeNull();
+      await r.bytes();
+    });
+  }
 
   it("serves a window of a sized entry as 206", async () => {
     const r = await client.get(`decdn:${c.bundle}/data.bin`, {

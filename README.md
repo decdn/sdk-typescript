@@ -173,7 +173,7 @@ const r = await client.get("decdn:<64 hex>");
 Every registration states the content its capability pays for. `"any"` pays
 for any content. A namespace scope pays only for requests that name one of
 its namespaces (`?ns=<id>`, or the site label `<ns>-<hash32>.localhost`), and
-carries the pool owner's EIP-712 signature over
+carries an EIP-712 signature, by the key that signed the capability, over
 `CapabilityScope(address signer,bytes32 poolId,uint256[] namespaces)` (domain
 `decdn-capability-scope`, version `1`, the chain id, and the PaymentPool as
 verifying contract). The SDK passes the signature through:
@@ -197,7 +197,7 @@ namespace is paid only by an `"any"` capability
 pay, content the gateway must pull fails with `PAYMENT_REQUIRED`; a blob its
 cache holds whole is served at no cost. The gateway keeps its keys and
 capabilities in memory, so a restart loses them. A `dcap1:` token decodes
-offline with `parseCapability`, and a pool owner mints one with
+offline with `parseCapability`, and a pool's owner or issuer mints one with
 `encodeCapability` ([Capability tokens](#capability-tokens)).
 
 A loopback gateway takes no credential. Every request it answers passes a
@@ -304,26 +304,30 @@ are the deployment the gateway verifies against.
 
 ## Capability tokens
 
-A `dcap1:` token carries a pool owner's grant to a delegate signer: the pool,
-the signer, a cumulative spending cap in USDC base units, a Unix-seconds
-expiry, and the owner's EIP-712 signature over the four terms. Its layout is
-fixed: `dcap1:` and 178 base64url characters, which decode to 133 bytes
+A `dcap1:` token carries a pool's grant to a delegate signer: the pool, the
+signer, a cumulative spending cap in USDC base units, a Unix-seconds expiry,
+and an EIP-712 signature over the four terms by the pool's owner or one of its
+issuers. Its layout is fixed: `dcap1:` and 178 base64url characters, which
+decode to 133 bytes
 ([capability token](https://github.com/decdn/decdn/blob/main/adr/003-payments.md#capability-token-dcap1)).
 A publisher's backend mints a token with any EIP-712 signer and
-`encodeCapability`, for example with viem:
+`encodeCapability`. Give the backend an issuer key, which the owner names once
+with `decdn pool set-issuer`, so the owner key stays offline
+([sponsor guide](https://github.com/decdn/decdn/blob/main/docs/sponsor.md)).
+For example, with viem:
 
 ```ts
 import { encodeCapability } from "@decdn/client";
 import { privateKeyToAccount } from "viem/accounts";
 
-const owner = privateKeyToAccount("0x..."); // the pool owner
+const issuer = privateKeyToAccount("0x..."); // an issuer of the pool
 const grant = {
   poolId: "0x<64 hex>",
   signer: "0x<40 hex>", // the delegate: a gateway's key from delegate()
   spendingCap: 10_000_000n, // 10 USDC
   expiry: BigInt(Math.floor(Date.now() / 1000) + 86_400),
 } as const;
-const ownerSignature = await owner.signTypedData({
+const ownerSignature = await issuer.signTypedData({
   domain: {
     name: "PaymentPool",
     version: "1",
@@ -350,8 +354,8 @@ signature has one token. `parseCapability` takes only that token: a `v`
 other than 27 or 28, a high `s`, a payload that is not 133 bytes, padding,
 whitespace, any character outside base64url, or a last character with
 non-zero trailing bits is `BAD_CAPABILITY`. It does not trim, and it does not
-check the signature: the gateway recovers the owner, and the pool checks it
-on-chain.
+check the signature: the gateway checks that the pool's owner or an issuer
+signed it, and the pool checks it again on-chain.
 
 ## API at a glance
 
@@ -370,7 +374,7 @@ on-chain.
 | `parseUri`, `formatUri`                                                         | Parse and canonically format a `decdn:` URI, following the Rust client's grammar exactly (`BAD_URI` on anything it refuses)                                                                                           |
 | `hashToBase32`, `base32ToHash`                                                  | A hash to and from its site label                                                                                                                                                                                     |
 | `blake3Hex`, `createBlake3`                                                     | BLAKE3, one-shot and incremental                                                                                                                                                                                      |
-| `parseManifest`, `parseCapability`, `encodeCapability`                          | Decodes a v1 bundle manifest, checking its hash when given one; decodes a `dcap1:` token without checking its signature; encodes a grant and its owner's signature as a `dcap1:` token                                |
+| `parseManifest`, `parseCapability`, `encodeCapability`                          | Decodes a v1 bundle manifest, checking its hash when given one; decodes a `dcap1:` token without checking its signature; encodes a grant and its signature as a `dcap1:` token                                        |
 | `DecdnError`                                                                    | Every failure, with a stable `code` ([Errors](#errors))                                                                                                                                                               |
 
 Namespaces, sequence numbers, caps and expiries are `bigint`.

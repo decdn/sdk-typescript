@@ -70,7 +70,7 @@ gateways (below). So:
   decdn branch, and `--tag` against a release.
 
 The fixtures in `test/fixtures` are pinned on the Rust side too
-(`a_fixed_grant_encodes_to_a_pinned_token`,
+(`the_adr_vectors_encode_and_decode`,
 `a_fixed_pointer_signs_to_a_pinned_signature`): change both together.
 
 ## Release gateways

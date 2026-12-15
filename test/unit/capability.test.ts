@@ -262,14 +262,25 @@ describe("parseCapability", () => {
     }
   });
 
-  it("rejects a body whose length is not that of 133 bytes", () => {
-    expect(bad(`${PREFIX}${body1.slice(0, 176)}`).message).toMatch(
-      /132 bytes, not 133/,
-    );
-    // 177 characters (177 mod 4 = 1) is no base64url length at all.
-    expect(bad(`${PREFIX}${body1.slice(0, 177)}`).message).toMatch(/base64url/);
-    expect(bad(`${v1.token}A`).message).toMatch(/134 bytes, not 133/);
-    expect(bad(PREFIX).message).toMatch(/0 bytes, not 133/);
+  it("rejects a body that is not 178 characters, before it decodes it", () => {
+    for (const body of [
+      "",
+      body1.slice(0, 176),
+      body1.slice(0, 177),
+      `${body1}A`,
+      // Not base64url either: the length is the fault it reports.
+      " ".repeat(1000),
+    ]) {
+      expect(bad(`${PREFIX}${body}`).message).toContain(
+        `is ${body.length} characters, not 178`,
+      );
+    }
+  });
+
+  it("round-trips the u64 maximum as the cap and the expiry", () => {
+    const max = (1n << 64n) - 1n;
+    const grant = { ...terms(v1), spendingCap: max, expiry: max };
+    expect(parseCapability(encodeCapability(grant))).toEqual(grant);
   });
 
   it("rejects a missing or foreign prefix", () => {

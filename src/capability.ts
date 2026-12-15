@@ -22,12 +22,13 @@ const PREFIX = "dcap1:";
 const B64URL =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const TOKEN_BYTES = 133;
+const BODY_CHARS = 178;
 const SIG_AT = 68;
 const N = secp256k1.Point.CURVE().n;
 const HALF_N = N >> 1n;
 const U64_MAX = (1n << 64n) - 1n;
 
-/** A pool owner's spending grant to a delegate signer. */
+/** A spending grant from a pool to a delegate signer, signed by the pool's owner or one of its issuers. */
 export interface Capability {
   /** The on-chain pool, `0x` + 64 hex. */
   poolId: string;
@@ -37,7 +38,7 @@ export interface Capability {
   spendingCap: bigint;
   /** Unix-seconds expiry. */
   expiry: bigint;
-  /** The owner's EIP-712 signature, `0x` + 130 hex: `r‖s‖v`. */
+  /** The EIP-712 signature of the pool's owner or issuer, `0x` + 130 hex: `r‖s‖v`. */
   ownerSignature: string;
 }
 
@@ -59,7 +60,7 @@ function fromBase64Url(body: string): Uint8Array {
       out.push((buffer >> bits) & 0xff);
     }
   }
-  if (body.length % 4 === 1 || (buffer & ((1 << bits) - 1)) !== 0) {
+  if ((buffer & ((1 << bits) - 1)) !== 0) {
     throw bad("capability token body is not valid base64url");
   }
   return new Uint8Array(out);
@@ -95,12 +96,13 @@ export function parseCapability(token: string): Capability {
     throw bad("not a dcap1 capability token (missing the `dcap1:` prefix)");
   }
   const body = token.slice(PREFIX.length);
-  const bytes = fromBase64Url(body);
-  if (bytes.length !== TOKEN_BYTES) {
+  // Checked before decoding, so an oversized body costs nothing to refuse.
+  if (body.length !== BODY_CHARS) {
     throw bad(
-      `capability token payload is ${bytes.length} bytes, not ${TOKEN_BYTES}`,
+      `capability token body is ${body.length} characters, not ${BODY_CHARS} of base64url`,
     );
   }
+  const bytes = fromBase64Url(body);
   const signature = bytes.subarray(SIG_AT);
   const v = bytes[TOKEN_BYTES - 1];
   if (v !== 27 && v !== 28) {
@@ -148,8 +150,8 @@ function u64Field(value: unknown, what: string): bigint {
 }
 
 /**
- * Encode a grant as its `dcap1:` token. `ownerSignature` is the pool owner's
- * 65-byte `r‖s‖v` EIP-712 signature over
+ * Encode a grant as its `dcap1:` token. `ownerSignature` is the 65-byte
+ * `r‖s‖v` EIP-712 signature of the pool's owner or one of its issuers over
  * `Capability(address signer,uint256 spendingCap,bytes32 poolId,uint64 expiry)`
  * (domain `PaymentPool`, version `1`, the chain id, and the PaymentPool as
  * verifying contract), as viem's `signTypedData` returns it. `v` may be 0, 1,
