@@ -140,8 +140,10 @@ publish. Its steps are [`scripts/publish.sh`](scripts/publish.sh)'s:
      packs the tarball with `pnpm pack`, and dry-runs its upload.
 2. **`publish`**, in the `release` environment with `id-token: write`, installs
    and builds nothing: `publish.sh npm` checks that the tarball holds this
-   version and uploads it with `npm publish --ignore-scripts`. A prerelease
-   goes to the `next` dist-tag, so a plain install keeps the latest release.
+   version and uploads it with `npm publish --ignore-scripts`. A release
+   goes to the `http` dist-tag and a prerelease to `http-next`. `latest` and
+   `next` belong to the native Node.js client, which
+   [decdn/decdn](https://github.com/decdn/decdn) publishes under the same name.
    The upload moves its dist-tag, so it stops when the dist-tag already names
    a higher version: a delayed run never hands installs an older release.
 3. **`release`**: `publish.sh github` makes the tag's GitHub release, titled
