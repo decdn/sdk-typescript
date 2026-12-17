@@ -80,7 +80,17 @@ describe("publish.sh gates", () => {
     expect(r.stderr).not.toContain("not found on PATH");
   });
 
-  it.each(["v0.1.0", "v1.20.3", "v0.2.0-rc.1"])(
+  it.each(["v0.4.0", "v0.4.0-rc.1", "v0.10.0", "v1.0.0"])(
+    "leaves the tag %s to the native client",
+    (tag) => {
+      const r = run("verify", tag);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("is a version of the native client");
+      expect(r.stderr).not.toContain("not found on PATH");
+    },
+  );
+
+  it.each(["v0.1.0", "v0.3.20", "v0.2.0-rc.1"])(
     "takes the tag %s to the tool checks",
     (tag) => {
       const r = run("verify", tag);
@@ -608,11 +618,11 @@ describe.skipIf(NO_GPG && !process.env.CI)(
       });
 
       it("stops on a release without a changelog section", () => {
-        tag("0.4.0");
-        const r = step("notes", "v0.4.0");
+        tag("0.3.9");
+        const r = step("notes", "v0.3.9");
         expect(r.status).toBe(1);
         expect(r.stderr).toContain(
-          "CHANGELOG.md at v0.4.0 has no '## [0.4.0]' section",
+          "CHANGELOG.md at v0.3.9 has no '## [0.3.9]' section",
         );
       });
 

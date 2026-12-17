@@ -144,6 +144,7 @@ publish. Its steps are [`scripts/publish.sh`](scripts/publish.sh)'s:
    goes to the `http` dist-tag and a prerelease to `http-next`. `latest` and
    `next` belong to the native Node.js client, which
    [decdn/decdn](https://github.com/decdn/decdn) publishes under the same name.
+   Versions from 0.4 on are that client's, so `publish.sh` refuses them.
    The upload moves its dist-tag, so it stops when the dist-tag already names
    a higher version: a delayed run never hands installs an older release.
 3. **`release`**: `publish.sh github` makes the tag's GitHub release, titled

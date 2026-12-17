@@ -48,6 +48,10 @@ shift 2
 SEMVER='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?'
 [[ "$TAG" =~ ^v${SEMVER}$ ]] ||
   die "the tag must be v<major>.<minor>.<patch>[-<prerelease>], got '$TAG'"
+# From 0.4 on, @decdn/client is the native client of decdn/decdn. A version
+# this repository took would be lost to it for good.
+((BASH_REMATCH[1] == 0 && BASH_REMATCH[2] < 4)) ||
+  die "$TAG is a version of the native client, which decdn/decdn publishes: stay below 0.4"
 VERSION="${TAG#v}"
 DIST_TAG=http
 [[ "$VERSION" == *-* ]] && DIST_TAG=http-next
