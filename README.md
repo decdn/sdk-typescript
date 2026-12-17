@@ -79,12 +79,17 @@ wallet library.
 ## Install
 
 ```sh
-pnpm add @decdn/client
+pnpm add @decdn/client@http
 # or
-npm install @decdn/client
+npm install @decdn/client@http
 # or
-yarn add @decdn/client
+yarn add @decdn/client@http
 ```
+
+`http` is the dist-tag of this package's releases. From 0.4 on, a plain
+`@decdn/client` is another package: the native client, which needs no gateway
+and runs in Node.js only
+([decdn/decdn](https://github.com/decdn/decdn/blob/main/crates/napi/README.md)).
 
 ## Gateways
 

@@ -80,7 +80,17 @@ describe("publish.sh gates", () => {
     expect(r.stderr).not.toContain("not found on PATH");
   });
 
-  it.each(["v0.1.0", "v1.20.3", "v0.2.0-rc.1"])(
+  it.each(["v0.4.0", "v0.4.0-rc.1", "v0.10.0", "v1.0.0"])(
+    "leaves the tag %s to the native client",
+    (tag) => {
+      const r = run("verify", tag);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("is a version of the native client");
+      expect(r.stderr).not.toContain("not found on PATH");
+    },
+  );
+
+  it.each(["v0.1.0", "v0.3.20", "v0.2.0-rc.1"])(
     "takes the tag %s to the tool checks",
     (tag) => {
       const r = run("verify", tag);
@@ -206,22 +216,22 @@ describe("publish.sh npm and github", () => {
   }
 
   describe("npm", () => {
-    it("uploads a release under latest, running none of its scripts", () => {
+    it("uploads a release under http, running none of its scripts", () => {
       const tgz = tarball("0.2.0");
       const r = step(["npm", "v0.2.0", tgz]);
       expect(r.status, r.stderr).toBe(0);
       expect(logged("npm publish")).toEqual([
-        `npm publish ${tgz} --access public --tag latest --ignore-scripts`,
+        `npm publish ${tgz} --access public --tag http --ignore-scripts`,
       ]);
       expect(read("npm")).toBe("0.2.0\n");
     });
 
-    it("uploads a prerelease under next", () => {
+    it("uploads a prerelease under http-next", () => {
       const tgz = tarball("0.3.0-rc.1");
       const r = step(["npm", "v0.3.0-rc.1", tgz]);
       expect(r.status, r.stderr).toBe(0);
       expect(logged("npm publish")).toEqual([
-        `npm publish ${tgz} --access public --tag next --ignore-scripts`,
+        `npm publish ${tgz} --access public --tag http-next --ignore-scripts`,
       ]);
     });
 
@@ -230,7 +240,7 @@ describe("publish.sh npm and github", () => {
       const r = step(["npm", "v0.2.0", tgz, "--dry-run"]);
       expect(r.status, r.stderr).toBe(0);
       expect(logged("npm publish")).toEqual([
-        `npm publish ${tgz} --access public --tag latest --ignore-scripts --dry-run`,
+        `npm publish ${tgz} --access public --tag http --ignore-scripts --dry-run`,
       ]);
       expect(read("npm")).toBe("");
     });
@@ -285,8 +295,8 @@ describe("publish.sh npm and github", () => {
     });
 
     it.each([
-      ["latest", "0.2.0", "0.3.0"],
-      ["next", "0.3.0-rc.1", "0.3.0-rc.2"],
+      ["http", "0.2.0", "0.3.0"],
+      ["http-next", "0.3.0-rc.1", "0.3.0-rc.2"],
     ])(
       "stops before moving %s back to a lower version",
       (distTag, version, current) => {
@@ -304,8 +314,10 @@ describe("publish.sh npm and github", () => {
     );
 
     it.each([
-      ["below it", { latest: "0.1.1" }, {}],
-      ["below it, as a prerelease", { latest: "0.2.0-rc.3" }, {}],
+      ["below it", { http: "0.1.1" }, {}],
+      ["below it, as a prerelease", { http: "0.2.0-rc.3" }, {}],
+      // The native client, which plain installs get.
+      ["below latest", { latest: "0.4.0" }, {}],
       ["unset", {}, {}],
       ["absent with the package", {}, { PS_NPM_TAGS: "missing" }],
     ])("uploads when the dist-tag is %s", (_, tags, extra) => {
@@ -346,7 +358,7 @@ describe("publish.sh npm and github", () => {
         "an npm it cannot ask for the dist-tag",
         () => tarball("0.2.0"),
         { PS_NPM_TAGS: "down" },
-        "cannot ask npm for @decdn/client's latest dist-tag",
+        "cannot ask npm for @decdn/client's http dist-tag",
       ],
     ])("stops on %s before the upload", (_, make, extra, message) => {
       const r = step(["npm", "v0.2.0", make()], extra);
@@ -594,7 +606,7 @@ describe.skipIf(NO_GPG && !process.env.CI)(
         const r = step("notes", "v0.2.0");
         expect(r.status, r.stderr).toBe(0);
         expect(r.stdout).toBe(
-          `${SECTION}\n\n---\n\n${footer("0.2.0", "@decdn/client")}`,
+          `${SECTION}\n\n---\n\n${footer("0.2.0", "@decdn/client@http")}`,
         );
       });
 
@@ -602,15 +614,15 @@ describe.skipIf(NO_GPG && !process.env.CI)(
         tag("0.3.0-rc.1");
         const r = step("notes", "v0.3.0-rc.1");
         expect(r.status, r.stderr).toBe(0);
-        expect(r.stdout).toBe(footer("0.3.0-rc.1", "@decdn/client@next"));
+        expect(r.stdout).toBe(footer("0.3.0-rc.1", "@decdn/client@http-next"));
       });
 
       it("stops on a release without a changelog section", () => {
-        tag("0.4.0");
-        const r = step("notes", "v0.4.0");
+        tag("0.3.9");
+        const r = step("notes", "v0.3.9");
         expect(r.status).toBe(1);
         expect(r.stderr).toContain(
-          "CHANGELOG.md at v0.4.0 has no '## [0.4.0]' section",
+          "CHANGELOG.md at v0.3.9 has no '## [0.3.9]' section",
         );
       });
 

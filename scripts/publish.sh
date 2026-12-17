@@ -18,9 +18,11 @@
 # `verify` and `notes` read the checkout this script is in, so the workflow
 # checks out the tag first.
 #
-# A prerelease (`v0.2.0-rc.1`) publishes under the `next` dist-tag, so
-# `npm install @decdn/client` keeps resolving the latest release, and its
-# GitHub release is a prerelease, never the latest.
+# A release publishes under the `http` dist-tag, and a prerelease
+# (`v0.2.0-rc.1`) under `http-next`. `latest` and `next` are those of the native
+# Node.js client, which decdn/decdn publishes under the same name: an upload
+# from here must not move `npm install @decdn/client` to this one. The GitHub
+# release of a prerelease is a prerelease, never the latest.
 #
 # An npm version is immutable and can never be published again, even after
 # `npm unpublish`. `npm` skips the upload when npm has this tarball, and
@@ -46,9 +48,13 @@ shift 2
 SEMVER='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?'
 [[ "$TAG" =~ ^v${SEMVER}$ ]] ||
   die "the tag must be v<major>.<minor>.<patch>[-<prerelease>], got '$TAG'"
+# From 0.4 on, @decdn/client is the native client of decdn/decdn. A version
+# this repository took would be lost to it for good.
+((BASH_REMATCH[1] == 0 && BASH_REMATCH[2] < 4)) ||
+  die "$TAG is a version of the native client, which decdn/decdn publishes: stay below 0.4"
 VERSION="${TAG#v}"
-DIST_TAG=latest
-[[ "$VERSION" == *-* ]] && DIST_TAG=next
+DIST_TAG=http
+[[ "$VERSION" == *-* ]] && DIST_TAG=http-next
 
 # `node -e "$SEMVER_CMP" A B` prints gt, eq or lt: A against B in semver
 # precedence (prerelease below its release; numeric identifiers numerically,
@@ -166,11 +172,10 @@ notes() {
   rule=""
   if [[ -n "$section" ]]; then
     rule=$'\n\n---\n\n'
-  elif [[ "$DIST_TAG" == latest ]]; then
+  elif [[ "$DIST_TAG" == http ]]; then
     die "CHANGELOG.md at $TAG has no '## [$VERSION]' section"
   fi
-  install="$NAME"
-  [[ "$DIST_TAG" == latest ]] || install="$NAME@$DIST_TAG"
+  install="$NAME@$DIST_TAG"
   printf '%s%s%s\n' "$section" "$rule" \
     "npm: [\`$NAME@$VERSION\`](https://www.npmjs.com/package/$NAME/v/$VERSION) (\`npm install $install\`). Browser pages and public gateways need \`decdn gateway\` [v$floor](https://github.com/decdn/decdn/releases/tag/v$floor) or later."
 }
@@ -227,7 +232,7 @@ publish_npm() {
   fi
 
   # The upload moves $DIST_TAG to this version, even below the one it names:
-  # a run that uploads after a later release's would hand plain installs the
+  # a run that uploads after a later release's would hand its installs the
   # older version. Releases are cut in order on main, so only a delayed run
   # is lower; it stops here, before the upload.
   local current order
@@ -279,7 +284,7 @@ publish_github() {
   fi
 
   local args=(release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" --notes-file "$notes")
-  [[ "$DIST_TAG" == latest ]] || args+=(--prerelease --latest=false)
+  [[ "$DIST_TAG" == http ]] || args+=(--prerelease --latest=false)
   echo "==> Creating the GitHub release $TAG"
   GH_PROMPT_DISABLED=1 gh "${args[@]}"
   echo "==> Released. Check: gh release view $TAG --repo $REPO"
