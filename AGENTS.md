@@ -49,11 +49,8 @@ pnpm test:browser    # Chromium smoke (needs playwright's chromium-headless-shel
   history.
 - **Conventional commits** (commitlint checks commit messages in the
   `commit-msg` hook; `.github/workflows/pr-title.yml` checks PR titles). PRs
-  are squash-merged, so the PR title is the changelog entry:
-  `scripts/release.sh` renders `CHANGELOG.md` sections with git-cliff
-  (`cliff.toml`). Until the first release, user-visible changes go in the
-  hand-written `[Unreleased]` section; after it, never edit `CHANGELOG.md` by
-  hand or add an `[Unreleased]` section. Releases per RELEASING.md
-  (`scripts/release.sh` cuts the signed `v*` tag on `main`; its push starts
-  `.github/workflows/publish.yml`, which uploads through npm trusted
-  publishing, with no npm token).
+  are squash-merged with the PR title as the commit subject.
+- **No more releases.** 0.2.0 is the last version of this package, and
+  `package.json` is `private` so that npm refuses another. The native client
+  in [decdn/decdn](https://github.com/decdn/decdn) has the name from 0.4 on.
+  This repo is kept for decdn's `SDK contract` workflow.
