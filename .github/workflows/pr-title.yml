@@ -1,9 +1,8 @@
 name: PR title
 
 # Commits here are Conventional Commits (AGENTS.md). PRs are squash-merged with
-# the PR title as the commit subject on main, which scripts/release.sh renders
-# into CHANGELOG.md (cliff.toml), so this check is what keeps the changelog's
-# entries conventional; the commit-msg hook checks branch commits with the same
+# the PR title as the commit subject on main, so this check is what keeps those
+# subjects conventional; the commit-msg hook checks branch commits with the same
 # types (commitlint.config.mjs). It checks the title before the merge, while it
 # can still be fixed. Its own
 # workflow, not a ci.yml job, because it must re-run when the title is edited,

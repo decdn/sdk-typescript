@@ -21,12 +21,7 @@ pnpm test:browser    # Chromium smoke run against the fake gateway
 ```
 
 Commits and PR titles follow [Conventional Commits](https://www.conventionalcommits.org/).
-PRs are squash-merged with the PR title as the commit subject, and
-`scripts/release.sh` renders those subjects into `CHANGELOG.md` with git-cliff
-at release (see [RELEASING.md](RELEASING.md)): write a title a user can read as
-a changelog entry. Until the first release, a user-visible PR adds its entry
-to the hand-written `## [Unreleased]` section of `CHANGELOG.md`; after it,
-never edit `CHANGELOG.md` by hand.
+PRs are squash-merged with the PR title as the commit subject.
 
 `pnpm install` also installs git hooks (husky). `pre-commit` fixes the staged
 files in place with `eslint --fix` and `prettier --write` (lint-staged,
@@ -113,4 +108,6 @@ public journey still runs.
 
 ## Releases
 
-See [RELEASING.md](RELEASING.md).
+This package gets no more releases: 0.2.0 is the last one, and `package.json`
+is `private` so that npm refuses another. From 0.4 on, `@decdn/client` is the
+native client, which [decdn/decdn](https://github.com/decdn/decdn) releases.

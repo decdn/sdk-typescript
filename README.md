@@ -34,6 +34,16 @@
   <a href="https://discord.gg/vVbNswKVGX">Discord</a>
 </h3>
 
+> [!IMPORTANT]
+> **This client gets no more releases.** Its last version is 0.2.0, for
+> `decdn gateway` v0.3.0 and v0.3.1. Later gateways have another capability API
+> and token format, and this branch follows them, unpublished.
+>
+> For Node.js, use the native client. It needs no gateway, and has the name
+> `@decdn/client` from 0.4 on
+> ([decdn/decdn](https://github.com/decdn/decdn/blob/main/crates/napi/README.md)).
+> A web page can read from a public gateway with `fetch`.
+
 TypeScript client for [deCDN](https://github.com/decdn/decdn), for Node.js
 20.19+ and evergreen browsers. It speaks HTTP to a `decdn gateway`, which pays
 for every pull and verifies it, and it hashes the bytes again with BLAKE3
@@ -79,17 +89,17 @@ wallet library.
 ## Install
 
 ```sh
-pnpm add @decdn/client@http
+pnpm add @decdn/client@0.2.0
 # or
-npm install @decdn/client@http
+npm install @decdn/client@0.2.0
 # or
-yarn add @decdn/client@http
+yarn add @decdn/client@0.2.0
 ```
 
-`http` is the dist-tag of this package's releases. From 0.4 on, a plain
-`@decdn/client` is another package: the native client, which needs no gateway
-and runs in Node.js only
-([decdn/decdn](https://github.com/decdn/decdn/blob/main/crates/napi/README.md)).
+Name the version: from 0.4 on, a plain `@decdn/client` is the native client.
+Its API is different, and it does not run in browsers. The
+[README of 0.2.0](https://github.com/decdn/sdk-typescript/blob/v0.2.0/README.md)
+describes that version. This one describes the branch.
 
 ## Gateways
 
@@ -111,8 +121,8 @@ Node.js 20.19 or later, and evergreen browsers.
 
 | `@decdn/client` | `decdn gateway`                                                                                                                                                                                                         |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0.3             | v0.3.0 or later for browser pages and public gateways; a release after v0.3.1 for loopback gateways (pending-key capabilities, and the fixed-layout `dcap1:` token) and for namespace-hint site hosts (`<ns>-<hash32>`) |
-| 0.1, 0.2        | v0.3.0 or later for browser pages and public gateways ([cross-origin reads](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#cross-origin-reads)); any loopback gateway from Node                       |
+| this branch     | v0.3.0 or later for browser pages and public gateways; a release after v0.3.1 for loopback gateways (pending-key capabilities, and the fixed-layout `dcap1:` token) and for namespace-hint site hosts (`<ns>-<hash32>`) |
+| 0.1, 0.2        | v0.3.0 or later for browser pages and public gateways ([cross-origin reads](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#cross-origin-reads)); a loopback gateway up to v0.3.1 from Node            |
 
 CI runs the contract suite against the floor and the latest decdn release, with
 each release's signed binaries ([CONTRIBUTING.md](CONTRIBUTING.md#release-gateways)).
@@ -400,9 +410,8 @@ gateway in decdn's CI
 ([`sdk_contract.rs`](https://github.com/decdn/decdn/blob/main/crates/e2e/src/sdk_contract.rs)),
 so the two cannot drift apart. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Releases are cut from signed `v*` tags ([RELEASING.md](RELEASING.md)); the
-keys that sign them are in [`KEYS`](KEYS) (`gpg --import KEYS`, then
-`git verify-tag vX.Y.Z`).
+The `v*` tags are signed; the keys that sign them are in [`KEYS`](KEYS)
+(`gpg --import KEYS`, then `git verify-tag vX.Y.Z`).
 
 ## License
 

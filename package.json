@@ -1,6 +1,7 @@
 {
   "name": "@decdn/client",
   "version": "0.2.0",
+  "private": true,
   "description": "TypeScript client for deCDN over a decdn gateway: verified fetches, bundles, loopback capabilities and namespace pointers.",
   "license": "MIT OR Apache-2.0",
   "repository": {
