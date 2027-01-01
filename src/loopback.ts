@@ -7,46 +7,71 @@
 // cross-origin, so a web page cannot call them.
 import type { DecdnClient } from "./client.js";
 import { DecdnError } from "./errors.js";
-import { big, bigs, bool, readJson, record, sendOk, str } from "./http.js";
-import { namespaceId } from "./pointer.js";
+import { big, bool, readJson, record, sendOk, str, strs } from "./http.js";
+import { integer } from "./pointer.js";
 
 /**
- * The content a registered capability pays for: `"any"`, or only the
- * content of `namespaces`. A namespace scope carries an EIP-712
- * `CapabilityScope(address signer,bytes32 poolId,uint256[] namespaces)`
- * signature by the key that signed the capability (domain `decdn-capability-scope`, version `1`, the chain id, and
- * the PaymentPool as verifying contract), which the SDK passes through
- * ([scope](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#scope)).
+ * What a capability pays for, signed by the key that signed the capability:
+ * the pool's owner or one of its issuers. The fields are those of the JSON
+ * that `decdn pool assign` prints, and the SDK sends them as given. Each is
+ * part of what was signed, so a changed, added or omitted one is refused.
+ *
+ * The signature is EIP-712 over `CapabilityTerms(address signer,bytes32
+ * poolId,bool anyHost,string[] hosts,uint64[] maxBlobMb,uint64[]
+ * challengeAboveMb)` in the domain `decdn-capability-terms`, version `1`,
+ * with the chain id and the PaymentPool as verifying contract. `anyHost` is
+ * true, with no `hosts`, for `"any"`; a limit is a list of one value, or an
+ * empty one when absent
+ * ([capabilities](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#capabilities)).
  */
-export type CapabilityScope =
-  | "any"
-  | {
-      /** Namespace ids, each a u64 of at least 1; at least one. */
-      namespaces: readonly (bigint | number)[];
-      /** `0x` + the 65-byte signature, in hex. */
-      signature: string;
-    };
+export interface CapabilityTerms {
+  /**
+   * `"any"` for every request, or 1 to 16 hosts of a public gateway whose
+   * requests alone it pays for, each a lowercase DNS name with no port. A
+   * loopback gateway pays for every request whatever they name.
+   */
+  hosts: "any" | readonly string[];
+  /** The MiB of the largest object it pays for, a u64 of at least 1; absent for no limit of its own. */
+  max_blob_mb?: bigint | number;
+  /** The MiB above which it pays only for a client that passed the gateway's challenge, a u64; absent for the gateway's threshold, which 0 is not. */
+  challenge_above_mb?: bigint | number;
+  /** `0x` + the 65-byte signature, in hex. */
+  signature: string;
+}
+
+/** A `PUT /_capability` body, which `decdn pool assign` prints. */
+export interface CapabilityRegistration {
+  /** The `dcap1:` token. */
+  capability: string;
+  terms: CapabilityTerms;
+}
+
+/** The terms of a registered capability, as the gateway answers them. */
+export interface RegisteredTerms {
+  /** The hosts it pays for; absent when it pays for any request. */
+  hosts?: string[];
+  /** The MiB of the largest object it pays for; absent when its terms set none. */
+  max_blob_mb?: bigint;
+  /** The MiB above which it pays only for a client that passed the challenge; absent when its terms set none. */
+  challenge_above_mb?: bigint;
+}
 
 /** A capability the gateway holds. */
-export interface RegisteredCapability {
+export interface RegisteredCapability extends RegisteredTerms {
   /** The spending cap, in USDC base units. */
   cap: bigint;
   /** Unix-seconds expiry. */
   expiry: bigint;
-  /** The namespaces a namespace-scoped capability pays for; absent when it pays for any content. */
-  namespaces?: bigint[];
   pool: string;
   signer: string;
-  /** Whether a pull stopped for funding on it. */
+  /** False in each entry: the gateway drops a capability that the chain shows cannot pay. One whose pull stopped for funding can stay listed. */
   spent: boolean;
 }
 
 /** What `registerCapability` registered. */
-export interface Registration {
+export interface Registration extends RegisteredTerms {
   /** Unix-seconds expiry. */
   expiry: bigint;
-  /** The namespaces a namespace-scoped capability pays for; absent when it pays for any content. */
-  namespaces?: bigint[];
   pool: string;
   signer: string;
 }
@@ -94,58 +119,54 @@ export class LoopbackApi {
   }
 
   /**
-   * Register `capability`, a `dcap1:` issued to a key the gateway holds, to
-   * pay for the content `scope` names. A key holds one capability per pool.
+   * Register `capability`, a `dcap1:` issued to a key the gateway holds,
+   * under the `terms` signed with it. A key holds one capability per pool.
    * `CONFLICT` when the gateway does not hold the signer's key, or that key
-   * already holds a capability from that pool; `UNPROCESSABLE` for a scope
-   * the gateway refuses, among them a namespace scope that the capability's
-   * own signing key did not sign.
+   * already holds a capability from that pool; `UNPROCESSABLE` for terms the
+   * gateway refuses, among them ones that the capability's own signing key
+   * did not sign, and for a pool that cannot pay.
    */
-  async registerCapability(args: {
-    capability: string;
-    scope: CapabilityScope;
-  }): Promise<Registration> {
+  async registerCapability(
+    registration: CapabilityRegistration,
+  ): Promise<Registration> {
+    const { capability, terms } = registration;
     const text = await this.call(
       "PUT",
       "/_capability",
-      `{"capability":${JSON.stringify(args.capability)},"scope":${scopeJson(args.scope)}}`,
+      `{"capability":${JSON.stringify(capability)},"terms":${termsJson(terms)}}`,
     );
-    return readJson("/_capability", text, ["expiry", "namespaces"], (json) => {
+    return readJson("/_capability", text, ["expiry", ...LIMITS], (json) => {
       const o = record(json, "the answer");
-      const registration: Registration = {
-        signer: str(o, "signer"),
-        pool: str(o, "pool"),
+      return {
         expiry: big(o, "expiry"),
+        ...registeredTerms(o),
+        pool: str(o, "pool"),
+        signer: str(o, "signer"),
       };
-      const namespaces = bigs(o, "namespaces");
-      if (namespaces !== undefined) registration.namespaces = namespaces;
-      return registration;
     });
   }
 
   /**
    * The unexpired capabilities the gateway holds, in registration order. The
-   * gateway pays a request that selects a namespace with the earliest
-   * capability scoped to it, else with the earliest `"any"` one
-   * ([capabilities](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#capabilities)).
+   * gateway pays each pull with the earliest that can pay; one whose pull
+   * stopped for funding pays last, until a pull it pays for ends whole
+   * ([order of payment](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#order-of-payment)).
    */
   async capabilities(): Promise<RegisteredCapability[]> {
     const text = await this.call("GET", "/_capability");
     return readJson(
       "/_capability",
       text,
-      ["cap", "expiry", "namespaces"],
+      ["cap", "expiry", ...LIMITS],
       (json) => {
         if (!Array.isArray(json))
           throw new TypeError("the answer is not a list");
         return json.map((entry: unknown) => {
           const o = record(entry, "an entry");
-          const namespaces = bigs(o, "namespaces");
-          // The keys in the order the gateway lists them.
           return {
             cap: big(o, "cap"),
             expiry: big(o, "expiry"),
-            ...(namespaces === undefined ? {} : { namespaces }),
+            ...registeredTerms(o),
             pool: str(o, "pool"),
             signer: str(o, "signer"),
             spent: bool(o, "spent"),
@@ -156,34 +177,46 @@ export class LoopbackApi {
   }
 }
 
+/** The size limits of a capability's terms, each a u64. */
+const LIMITS = ["max_blob_mb", "challenge_above_mb"] as const;
+
+/** The terms an answer of the gateway names. */
+function registeredTerms(o: Record<string, unknown>): RegisteredTerms {
+  const terms: RegisteredTerms = {};
+  if (o.hosts !== undefined) terms.hosts = strs(o, "hosts");
+  for (const limit of LIMITS)
+    if (o[limit] !== undefined) terms[limit] = big(o, limit);
+  return terms;
+}
+
 /**
- * `scope` as the JSON `PUT /_capability` carries, its namespace ids as
- * integers; `CONFIG` for a scope the gateway would refuse as malformed.
+ * `terms` as the JSON `PUT /_capability` carries, its limits as integers;
+ * `CONFIG` for terms of another shape. The gateway judges the values.
  */
-function scopeJson(scope: CapabilityScope): string {
-  if (scope === "any") return '"any"';
-  if (
-    typeof scope !== "object" ||
-    scope === null ||
-    !Array.isArray(scope.namespaces)
-  ) {
-    throw new DecdnError(
-      "CONFIG",
-      'a capability scope is "any" or { namespaces, signature }',
-    );
+function termsJson(terms: CapabilityTerms): string {
+  const bad = (what: string) => new DecdnError("CONFIG", what);
+  // A JavaScript caller's terms may be anything.
+  const { hosts, max_blob_mb, challenge_above_mb, signature, ...rest } =
+    ((terms as unknown) ?? {}) as Record<string, unknown>;
+  const named =
+    Array.isArray(hosts) &&
+    // `Array.from` fills a hole, which `every` skips and JSON writes as null.
+    Array.from(hosts).every((h) => typeof h === "string");
+  if (hosts !== "any" && !named)
+    throw bad('the terms\' hosts are "any" or a list of host names');
+  const [extra] = Object.keys(rest);
+  if (extra !== undefined) throw bad(`the terms have no field ${extra}`);
+  if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(signature))
+    throw bad("a terms signature is 0x and 65 bytes in hex");
+  let json = `{"hosts":${JSON.stringify(hosts)}`;
+  for (const [name, value] of Object.entries({
+    max_blob_mb,
+    challenge_above_mb,
+  })) {
+    if (value === undefined) continue;
+    const limit = integer(value as bigint | number, name);
+    if (limit < 0n || limit >= 1n << 64n) throw bad(`${name} is a u64`);
+    json += `,"${name}":${limit}`;
   }
-  if (scope.namespaces.length === 0)
-    throw new DecdnError("CONFIG", "a scope names at least one namespace");
-  const ids = scope.namespaces.map(namespaceId);
-  const { signature } = scope as { signature: unknown };
-  if (
-    typeof signature !== "string" ||
-    !/^0x[0-9a-fA-F]{130}$/.test(signature)
-  ) {
-    throw new DecdnError(
-      "CONFIG",
-      "a scope signature is 0x and 65 bytes in hex",
-    );
-  }
-  return `{"namespaces":[${ids.join(",")}],"signature":"${signature}"}`;
+  return `${json},"signature":"${signature}"}`;
 }

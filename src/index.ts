@@ -44,7 +44,9 @@ export {
 } from "./pointer.js";
 export {
   LoopbackApi,
-  type CapabilityScope,
+  type CapabilityRegistration,
+  type CapabilityTerms,
   type RegisteredCapability,
+  type RegisteredTerms,
   type Registration,
 } from "./loopback.js";

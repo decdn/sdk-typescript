@@ -154,11 +154,12 @@ The same code runs in a browser on any origin: a public gateway answers every
 origin, `Range` preflights included.
 
 A public gateway pays every pull with the capabilities its operator
-registered on its bare host (`GET /_delegate`, `PUT /_capability`), in the
-order a [loopback gateway](#loopback-gateway-node) pays with them, except that
-only a namespace pointer selects a namespace scope: a request on `<ns>.<host>`
-for the bundle the pointer names. `?ns=` and a `<ns>-<hash32>` label select
-none there, since anyone can write them ([scope](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#scope)). When none can pay,
+registered on its bare host (`GET /_delegate`, `PUT /_capability`). A request
+on `<ns>.<host>` for the bundle the namespace's pointer names is paid by the
+earliest registered one whose terms name that host, else by the earliest one
+for any request. Only the latter pays for a request on the bare host or a
+`<hash32>` site host, where anyone can name any hash
+([capabilities](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#capabilities)). When none can pay,
 a request fails with `PAYMENT_REQUIRED` (503, `retryAfterSecs` and
 `fallbackUri` set); a blob its cache holds whole is still served.
 
@@ -175,39 +176,54 @@ import { DecdnClient } from "@decdn/client";
 const client = await DecdnClient.open({ gatewayUrl: "http://127.0.0.1:8484" });
 
 const { address } = await client.loopback.delegate();
-// The pool owner: decdn pool assign --pool <id> --signer <address> ...
+// The pool owner: decdn pool assign --pool-id <id> --signer <address> --any-host ...
+// prints this body, on the line that starts with "{".
 await client.loopback.registerCapability({
   capability: "dcap1:...",
-  scope: "any",
+  terms: { hosts: "any", signature: "0x..." },
 });
 // → { signer, pool, expiry }
 
 const r = await client.get("decdn:<64 hex>");
 ```
 
-Every registration states the content its capability pays for. `"any"` pays
-for any content. A namespace scope pays only for requests that name one of
-its namespaces (`?ns=<id>`, or the site label `<ns>-<hash32>.localhost`), and
-carries an EIP-712 signature, by the key that signed the capability, over
-`CapabilityScope(address signer,bytes32 poolId,uint256[] namespaces)` (domain
-`decdn-capability-scope`, version `1`, the chain id, and the PaymentPool as
-verifying contract). The SDK passes the signature through:
+Every registration carries the terms of its capability, signed by the key
+that signed the capability (the pool's owner or one of its issuers):
+
+- `hosts`: `"any"`, or the 1 to 16 hosts of a public gateway whose requests
+  alone it pays for. A loopback gateway pays for every request whatever they
+  name.
+- `max_blob_mb`: the largest object it pays for, in MiB. Optional.
+- `challenge_above_mb`: the size in MiB above which it pays only for a client
+  that passed a public gateway's challenge. Optional.
+
+The signature is EIP-712 over `CapabilityTerms(address signer,bytes32
+poolId,bool anyHost,string[] hosts,uint64[] maxBlobMb,uint64[]
+challengeAboveMb)` (domain `decdn-capability-terms`, version `1`, the chain
+id, and the PaymentPool as verifying contract). `anyHost` is true, with no
+`hosts`, for `"any"`; a limit is a list of one value, or an empty one when
+absent. The SDK sends the terms as given and signs nothing, so pass on exactly
+what was signed:
 
 ```ts
 await client.loopback.registerCapability({
   capability: "dcap1:...",
-  scope: { namespaces: [7n, 9n], signature: "0x..." },
+  terms: {
+    hosts: ["www.example.com"],
+    max_blob_mb: 64,
+    challenge_above_mb: 0,
+    signature: "0x...",
+  },
 });
-// → { signer, pool, expiry, namespaces: [7n, 9n] }
+// → { signer, pool, expiry, hosts: ["www.example.com"], max_blob_mb: 64n, challenge_above_mb: 0n }
 ```
 
 A key holds one capability per pool, and may hold capabilities from several
-pools. Of the capabilities that are not spent and not within the nodes'
-expiry margin (one redeem interval plus 120 s, 420 s by default), the gateway
-pays a request that names a namespace with the earliest registered one scoped
-to it, else with the earliest registered `"any"` one; a request that names no
-namespace is paid only by an `"any"` capability
-([capabilities](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#capabilities)).
+pools. Of the capabilities that are not within the nodes' expiry margin (one
+redeem interval plus 120 s, 420 s by default), the gateway pays with the
+earliest registered one. One whose pull stopped for funding pays last, until a
+pull it pays for ends whole
+([order of payment](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#order-of-payment)).
 `client.loopback.capabilities()` lists them in registration order. With none that can
 pay, content the gateway must pull fails with `PAYMENT_REQUIRED`; a blob its
 cache holds whole is served at no cost. The gateway keeps its keys and
@@ -363,6 +379,9 @@ const ownerSignature = await issuer.signTypedData({
 const token = encodeCapability({ ...grant, ownerSignature }); // "dcap1:..."
 ```
 
+A gateway registers the token only with its terms, signed by the same key
+([Loopback gateway](#loopback-gateway-node)).
+
 `encodeCapability` takes a signature whose `v` is 0, 1, 27 or 28 and writes
 27 or 28; it writes a high `s` as `n − s`, with `v` flipped, so each
 signature has one token. `parseCapability` takes only that token: a `v`
@@ -383,7 +402,7 @@ signed it, and the pool checks it again on-chain.
 | `client.manifest(hashOrUri?, signal?)`                                          | A bundle's verified manifest, read with the URI's `?ns=` hint (a bare hash has none) and cached per client; on a site page, the page's own bundle under its host's namespace when omitted                             |
 | `client.siteUrl(uri)`, `client.namespaceUrl(ns)`                                | The site URL of a bundle or entry; the URL a namespace's pointer serves at (`https://<ns>.<host>/`). Neither makes a request                                                                                          |
 | `client.loopback.delegate()`                                                    | The loopback gateway's pending delegate key: the same address until a capability claims it                                                                                                                            |
-| `client.loopback.registerCapability({ capability, scope })`, `.capabilities()`  | Registers a `dcap1:` capability issued to a key the gateway holds, for any content or for named namespaces (`{ signer, pool, expiry, namespaces? }`); lists the capabilities the gateway holds, in registration order |
+| `client.loopback.registerCapability({ capability, terms })`, `.capabilities()`  | Registers a `dcap1:` capability issued to a key the gateway holds, under the terms signed with it (it returns `{ signer, pool, expiry, hosts?, … }`); lists the capabilities the gateway holds, in registration order |
 | `client.pointer.set(args)`                                                      | Signs and publishes a namespace pointer on a public gateway                                                                                                                                                           |
 | `pointerTypedData`, `pointerSigningHash`, `signPointer`, `recoverPointerSigner` | The pointer's EIP-712 typed data and signing hash, its signature, and the signer a signature recovers to                                                                                                              |
 | `parseUri`, `formatUri`                                                         | Parse and canonically format a `decdn:` URI, following the Rust client's grammar exactly (`BAD_URI` on anything it refuses)                                                                                           |
@@ -392,7 +411,8 @@ signed it, and the pool checks it again on-chain.
 | `parseManifest`, `parseCapability`, `encodeCapability`                          | Decodes a v1 bundle manifest, checking its hash when given one; decodes a `dcap1:` token without checking its signature; encodes a grant and its signature as a `dcap1:` token                                        |
 | `DecdnError`                                                                    | Every failure, with a stable `code` ([Errors](#errors))                                                                                                                                                               |
 
-Namespaces, sequence numbers, caps and expiries are `bigint`.
+Namespaces, sequence numbers, caps, expiries and the size limits an answer
+names are `bigint`.
 
 ## Development
 

@@ -6,7 +6,11 @@
 // HTTP, serving the same shapes. Every request goes through `hostFetch` to
 // the listener, with the URL's host as `Host`.
 import { readFileSync } from "node:fs";
-import { DecdnClient, type PointerDomain } from "../../src/index.js";
+import {
+  DecdnClient,
+  type CapabilityRegistration,
+  type PointerDomain,
+} from "../../src/index.js";
 import { FakeGateway } from "../fake-gateway.js";
 import pointerFixture from "../fixtures/pointer.json" with { type: "json" };
 import { dcap } from "../support/dcap.js";
@@ -20,11 +24,11 @@ interface FixtureFile {
   /** `host:port` every request connects to. */
   connect: string;
   /**
-   * One `dcap1:` per client flavour, each from its own pool, all issued to
-   * the gateway's one pending delegate key and not yet registered
-   * (loopback). This suite has one flavour and uses the first.
+   * One `PUT /_capability` body per client flavour, each from its own pool,
+   * all issued to the gateway's one pending delegate key and not yet
+   * registered (loopback). This suite has one flavour and uses the first.
    */
-  capabilities?: { capability: string }[];
+  capabilities?: CapabilityRegistration[];
   /** The bundle's manifest hash, and its files. */
   bundle: string;
   files: Record<string, string>;
@@ -45,8 +49,8 @@ export interface Contract {
   mode: "public" | "loopback";
   gatewayUrl: string;
   fetch: typeof fetch;
-  /** A `dcap1:` issued to the gateway's pending delegate key, not yet registered (loopback). */
-  capability?: string;
+  /** A `PUT /_capability` body for the gateway's pending delegate key, not yet registered (loopback). */
+  registration?: CapabilityRegistration;
   bundle: string;
   files: Record<string, Uint8Array>;
   blob: string;
@@ -56,6 +60,17 @@ export interface Contract {
   open(extra?: Parameters<typeof DecdnClient.open>[0]): Promise<DecdnClient>;
   close(): Promise<void>;
 }
+
+/** Terms for any request, as the fake takes them: it checks a signature's length alone. */
+const ANY_HOST = { hosts: "any", signature: `0x${"ab".repeat(65)}` } as const;
+
+/** Terms with every field set. */
+const RESTRICTED = {
+  hosts: ["www.example.com"],
+  max_blob_mb: 64,
+  challenge_above_mb: 0,
+  signature: ANY_HOST.signature,
+};
 
 const fromHex = (s: string) => new Uint8Array(Buffer.from(s, "hex"));
 
@@ -117,7 +132,7 @@ async function fake(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         capability: dcap({ pool: `0x${"c0".repeat(32)}`, signer: address }),
-        scope: "any",
+        terms: ANY_HOST,
       }),
     });
     if (put.status !== 201) throw new Error(await put.text());
@@ -137,8 +152,12 @@ async function fake(
     // flavour issued to it from its own pool.
     const res = await gw.fetch(`${gw.url}/_delegate`);
     const { address } = (await res.json()) as { address: string };
-    file.capabilities = ["c1", "c2"].map((b) => ({
-      capability: dcap({ pool: `0x${b.repeat(32)}`, signer: address }),
+    file.capabilities = [
+      { pool: "c1", terms: RESTRICTED },
+      { pool: "c2", terms: ANY_HOST },
+    ].map(({ pool, terms }) => ({
+      capability: dcap({ pool: `0x${pool.repeat(32)}`, signer: address }),
+      terms,
     }));
   }
   return { ...file, close: listener.close };
@@ -207,8 +226,8 @@ export async function contract(
       }),
     close,
   };
-  const first = file.capabilities?.[0]?.capability;
-  if (first !== undefined) out.capability = first;
+  const first = file.capabilities?.[0];
+  if (first !== undefined) out.registration = first;
   if (file.pointer !== undefined) {
     out.pointer = {
       chainId: BigInt(file.pointer.chainId),

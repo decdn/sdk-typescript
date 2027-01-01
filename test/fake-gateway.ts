@@ -162,63 +162,101 @@ export interface Registered {
   pool: string;
   cap: bigint;
   expiry: bigint;
-  /** The namespaces a namespace-scoped capability pays for; absent when it pays for any content. */
-  namespaces?: bigint[];
-  spent: boolean;
+  /** The hosts its terms name; absent when it pays for any request. */
+  hosts?: string[];
+  /** Its terms' size limits, in MiB, which the fake lists and does not apply. */
+  max_blob_mb?: bigint;
+  challenge_above_mb?: bigint;
+}
+
+/** The terms of a registration as the gateway parses them. */
+type Terms = Pick<
+  Registered,
+  "hosts" | "max_blob_mb" | "challenge_above_mb"
+> & { signature: string };
+
+/** A lowercase DNS name of two labels or more, its last one not a number. */
+const HOST =
+  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?!\d+$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+/**
+ * `body` with each number that is a size limit as the string `"#<n>"`, so a
+ * u64 past 2^53 parses exactly. A limit that is a string itself becomes
+ * `"string <s>"`, so it never reads as a number.
+ */
+function quoteLimits(body: string): string {
+  return body
+    .replace(/("(?:max_blob_mb|challenge_above_mb)"\s*:\s*)"/g, '$1"string ')
+    .replace(
+      /("(?:max_blob_mb|challenge_above_mb)"\s*:\s*)(-?\d[\d.eE+-]*)/g,
+      '$1"#$2"',
+    );
 }
 
 /**
- * `body` with each JSON number of a `namespaces` list as the string `"#<n>"`,
- * so a u64 past 2^53 parses exactly and a string id stays distinguishable.
+ * The `terms` of a `PUT /_capability`, or `undefined` for ones of another
+ * shape. `signature` is `0x` hex bytes of any length, which the gateway
+ * checks only once it holds the key. The fake then checks the length alone;
+ * the real gateway recovers the capability's signer from it.
  */
-function quoteNamespaces(body: string): string {
-  return body.replace(
-    /("namespaces"\s*:\s*\[)([^\]]*)\]/g,
-    (_m, head: string, list: string) =>
-      `${head}${list.replace(/(?<!["\w.])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w."])/g, '"#$&"')}]`,
-  );
-}
-
-/**
- * The namespaces of a registration's `scope`: `[]` for `"any"`, the ids of a
- * well-formed namespace scope (a non-empty list of u64s and a `0x`
- * 65-byte hex signature), `undefined` for any other. The fake checks the
- * shape alone; the real gateway also recovers the pool's owner from the
- * signature.
- */
-/**
- * A `PUT /_capability` scope as the gateway parses it: `"any"` (no
- * namespaces), or u64 namespace ids and the signature as `0x` hex bytes of
- * any length, which the gateway checks only once it holds the key.
- */
-function parseScope(
-  scope: unknown,
-): { namespaces: bigint[]; signature?: string } | undefined {
-  if (scope === "any") return { namespaces: [] };
-  if (typeof scope !== "object" || scope === null) return undefined;
-  const { namespaces, signature, ...rest } = scope as Record<string, unknown>;
+function parseTerms(terms: unknown): Terms | undefined {
+  if (typeof terms !== "object" || terms === null) return undefined;
+  const { hosts, max_blob_mb, challenge_above_mb, signature, ...rest } =
+    terms as Record<string, unknown>;
   if (Object.keys(rest).length > 0) return undefined;
   if (
     typeof signature !== "string" ||
     !/^0x(?:[0-9a-fA-F]{2})*$/.test(signature)
   )
     return undefined;
-  if (!Array.isArray(namespaces)) return undefined;
-  const ids: bigint[] = [];
-  for (const n of namespaces) {
-    if (typeof n !== "string" || !/^#\d+$/.test(n)) return undefined;
-    const id = BigInt(n.slice(1));
-    if (id >= 1n << 64n) return undefined;
-    ids.push(id);
+  const parsed: Terms = { signature };
+  if (hosts !== "any") {
+    if (!Array.isArray(hosts) || !hosts.every((h) => typeof h === "string"))
+      return undefined;
+    parsed.hosts = hosts;
   }
-  return { namespaces: ids, signature };
+  for (const [name, value] of Object.entries({
+    max_blob_mb,
+    challenge_above_mb,
+  })) {
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string" || !/^#\d+$/.test(value)) return undefined;
+    const limit = BigInt(value.slice(1));
+    if (limit >= 1n << 64n) return undefined;
+    parsed[name as "max_blob_mb" | "challenge_above_mb"] = limit;
+  }
+  return parsed;
 }
 
-/** A capability entry's `"namespaces":[..],` member, or `""` for one that pays for any content. */
-function namespacesJson(r: Registered): string {
-  return r.namespaces === undefined
-    ? ""
-    : `"namespaces":[${r.namespaces.join(",")}],`;
+/** What is wrong with the values of `terms`, or `undefined`. */
+function termsFault({ hosts, max_blob_mb }: Terms): string | undefined {
+  if (max_blob_mb === 0n) return "max_blob_mb is 1 or more";
+  if (hosts === undefined) return undefined;
+  if (hosts.length === 0) return 'the terms name at least one host, or "any"';
+  if (hosts.length > 16)
+    return `the terms name at most 16 hosts, not ${hosts.length}: sign another capability for the others`;
+  const bad = hosts.find((h) => !HOST.test(h));
+  return bad === undefined
+    ? undefined
+    : `a host is a lowercase DNS name with no port, not ${JSON.stringify(bad)}`;
+}
+
+/** A capability as the gateway writes it, with `fields` its other JSON members: the keys sorted, the absent terms left out. */
+function capabilityJson(r: Registered, fields: Record<string, string>): string {
+  const all: Record<string, string | undefined> = {
+    ...fields,
+    challenge_above_mb: r.challenge_above_mb?.toString(),
+    expiry: String(r.expiry),
+    hosts: r.hosts && JSON.stringify(r.hosts),
+    max_blob_mb: r.max_blob_mb?.toString(),
+    pool: JSON.stringify(r.pool),
+    signer: JSON.stringify(checksum(r.signer)),
+  };
+  const members = Object.entries(all)
+    .filter(([, value]) => value !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([key, value]) => `"${key}":${value}`);
+  return `{${members.join(",")}}`;
 }
 
 /** Whether `headers` mark a top-level navigation: `navigate` mode, `document` destination. */
@@ -271,8 +309,15 @@ export class FakeGateway {
   readonly keys = new Set<string>();
   /** Capabilities in registration order, as `GET /_capability` lists them. */
   readonly capabilities: Registered[] = [];
-  /** Pools (lowercase) whose pulls stop for funding: a capability on one is spent when it next pays. */
+  /** Pools (lowercase) whose pulls stop for funding: the next capability takes the pull, and one on such a pool pays last from then on. */
   readonly drained = new Set<string>();
+  /**
+   * The capabilities that pay last after a funding stop, in the order they
+   * stopped: by the pointer's host the request was on, and under `undefined`
+   * for every other request. A gateway makes one that stopped on more than 16
+   * hosts pay last on all of them, which the fake does not.
+   */
+  private readonly stopped = new Map<string | undefined, Registered[]>();
   /** The capability that paid each pull, in order. */
   readonly paid: Registered[] = [];
   /** Raw blobs the gateway's pulls delivered whole: its cache serves them with nothing that pays. */
@@ -297,7 +342,6 @@ export class FakeGateway {
       pool: `0x${"11".repeat(32)}`,
       cap: 10_000_000n,
       expiry: 1_900_000_000n,
-      spent: false,
     });
   }
 
@@ -535,26 +579,39 @@ export class FakeGateway {
   }
 
   /**
-   * The capability that pays a pull selected by `namespace`: among the held
-   * ones that are not spent and not inside the expiry margin, the earliest
-   * registered scoped to `namespace`, else the earliest registered for any
-   * content. A pull that stops for funding on one retires it, and the next
-   * takes the request.
+   * The capability that pays a pull: among the held ones that are not inside
+   * the expiry margin, the earliest registered. A public gateway takes one
+   * whose terms name `host` first, the host of a request a pointer serves,
+   * then one for any request; a loopback one ignores the hosts. When a pull
+   * stops for funding on one, the next takes the request, and the stopped one
+   * pays last on `host` until a pull it pays for there ends `whole`.
    */
-  private payer(namespace: bigint | undefined): Registered | undefined {
+  private payer(
+    host: string | undefined,
+    whole: boolean,
+  ): Registered | undefined {
     const horizon = nowSecs() + EXPIRY_MARGIN_SECS;
-    const usable = this.capabilities.filter(
-      (r) => !r.spent && r.expiry > horizon,
-    );
-    const scoped = usable.filter(
-      (r) => namespace !== undefined && r.namespaces?.includes(namespace),
-    );
-    const any = usable.filter((r) => r.namespaces === undefined);
-    for (const r of [...scoped, ...any]) {
-      if (this.drained.has(r.pool)) {
-        r.spent = true;
-        continue;
-      }
+    const usable = this.capabilities.filter((r) => r.expiry > horizon);
+    const paying =
+      this.mode === "loopback"
+        ? usable
+        : [
+            ...usable.filter(
+              (r) => host !== undefined && r.hosts?.includes(host),
+            ),
+            ...usable.filter((r) => r.hosts === undefined),
+          ];
+    let last = this.stopped.get(host) ?? [];
+    const order = [
+      ...paying.filter((r) => !last.includes(r)),
+      ...last.filter((r) => paying.includes(r)),
+    ];
+    for (const r of order) {
+      const stops = this.drained.has(r.pool);
+      if (stops || whole) last = last.filter((other) => other !== r);
+      if (stops) last = [...last, r];
+      this.stopped.set(host, last);
+      if (stops) continue;
       this.paid.push(r);
       return r;
     }
@@ -604,9 +661,9 @@ export class FakeGateway {
     const now = nowSecs();
     return `[${this.capabilities
       .filter((r) => r.expiry > now)
-      .map(
-        (r) =>
-          `{"cap":${r.cap},"expiry":${r.expiry},${namespacesJson(r)}"pool":"${r.pool}","signer":"${checksum(r.signer)}","spent":${r.spent}}`,
+      .map((r) =>
+        // The gateway holds none the chain shows unable to pay, so none is spent.
+        capabilityJson(r, { cap: String(r.cap), spent: "false" }),
       )
       .join(",")}]`;
   }
@@ -650,34 +707,30 @@ export class FakeGateway {
     if (body.length > MAX_BODY) return text(413, "body too large\n");
     let request: unknown;
     try {
-      request = JSON.parse(quoteNamespaces(body));
+      request = JSON.parse(quoteLimits(body));
     } catch (e) {
       return text(
         422,
-        `expected {"capability", "scope"}: ${(e as Error).message}\n`,
+        `expected {"capability", "terms"}: ${(e as Error).message}\n`,
       );
     }
     if (typeof request !== "object" || request === null)
-      return text(422, 'expected {"capability", "scope"}\n');
+      return text(422, 'expected {"capability", "terms"}\n');
     const fields = request as Record<string, unknown>;
     const capability = fields.capability;
     if (
-      Object.keys(fields).some((k) => k !== "capability" && k !== "scope") ||
+      Object.keys(fields).some((k) => k !== "capability" && k !== "terms") ||
       typeof capability !== "string" ||
-      !("scope" in fields)
+      !("terms" in fields)
     ) {
-      return text(422, 'expected {"capability", "scope"}\n');
+      return text(422, 'expected {"capability", "terms"}\n');
     }
-    const scope = parseScope(fields.scope);
-    if (scope === undefined) {
-      return text(
-        422,
-        'a scope is "any" or {"namespaces": [<id>, ...], "signature": "0x<65-byte hex>"}\n',
-      );
-    }
-    const { namespaces, signature } = scope;
-    if (signature !== undefined && namespaces.length === 0)
-      return text(422, "a scope names at least one namespace\n");
+    const parsed = parseTerms(fields.terms);
+    if (parsed === undefined)
+      return text(422, 'expected {"capability", "terms"}\n');
+    const { signature, ...terms } = parsed;
+    const fault = termsFault(parsed);
+    if (fault !== undefined) return text(422, `${fault}\n`);
     let grant;
     try {
       grant = parseCapability(capability.trim());
@@ -685,7 +738,7 @@ export class FakeGateway {
       return text(422, `${(e as Error).message}\n`);
     }
     if (grant.spendingCap === 0n)
-      return text(422, "the capability's spending cap is 0\n");
+      return text(422, "the capability's cap is zero\n");
     if (grant.expiry <= nowSecs() + EXPIRY_MARGIN_SECS)
       return text(422, "the capability expires too soon to pay\n");
     const signer = grant.signer.toLowerCase();
@@ -699,9 +752,9 @@ export class FakeGateway {
     if (this.capabilities.some((r) => r.signer === signer && r.pool === pool)) {
       return text(409, "that key already holds a capability from this pool\n");
     }
-    // The owner check reads the scope signature after the key checks.
-    if (signature !== undefined && signature.length !== 2 + 65 * 2)
-      return text(422, "the scope signature is malformed\n");
+    // The gateway reads the terms signature after the key checks.
+    if (signature.length !== 2 + 65 * 2)
+      return text(422, "the terms signature is malformed\n");
     if (signer === this.pending) delete this.pending;
     this.keys.add(signer);
     const registered: Registered = {
@@ -709,17 +762,13 @@ export class FakeGateway {
       pool,
       cap: grant.spendingCap,
       expiry: grant.expiry,
-      spent: false,
+      ...terms,
     };
-    if (namespaces.length > 0) registered.namespaces = namespaces;
     this.capabilities.push(registered);
-    return new Response(
-      `{"expiry":${grant.expiry},${namespacesJson(registered)}"pool":"${pool}","signer":"${checksum(signer)}"}`,
-      {
-        status: 201,
-        headers: { "content-type": "application/json" },
-      },
-    );
+    return new Response(capabilityJson(registered, {}), {
+      status: 201,
+      headers: { "content-type": "application/json" },
+    });
   }
 
   private async putPointer(req: Request): Promise<Response> {
@@ -848,7 +897,8 @@ export class FakeGateway {
       } catch (e) {
         return text(400, `${(e as Error).message}\n`);
       }
-      // A pointer's namespace pays for the pointer's own bundle alone.
+      // A pointer's host selects its capabilities for the pointer's own
+      // bundle alone.
       const pointer = uri.hash === site.hash ? site.pointer : undefined;
       const navigation =
         (req.headers.get("sec-fetch-mode") ?? "navigate") === "navigate";
@@ -964,18 +1014,21 @@ export class FakeGateway {
   /**
    * Pay for a pull of `uri`: `undefined` once a capability pays, else the
    * refusal (503 on a public gateway, the plain-text 402 on a loopback one).
-   * On a public gateway, `pointer`, the namespace whose pointer serves the
-   * request, selects a scoped capability; on a loopback one, the namespace
-   * `uri` names does.
+   * `pointer`, the namespace whose pointer serves the request on a public
+   * gateway, selects the capabilities whose terms name its host. `whole` says
+   * that the pull delivers its object whole.
    */
   private pay(
     uri: DecdnUri,
     hash: string,
     pointer: bigint | undefined,
+    whole: boolean,
   ): Response | undefined {
     if (this.unfunded.has(hash)) return this.cannotPay(uri);
-    const namespace = this.mode === "public" ? pointer : uri.namespace;
-    if (this.payer(namespace) !== undefined) return undefined;
+    // Terms name a host with no port.
+    const [name] = this.suffix.split(":");
+    const host = pointer === undefined ? undefined : `${pointer}.${name}`;
+    if (this.payer(host, whole) !== undefined) return undefined;
     return this.mode === "public"
       ? this.cannotPay(uri)
       : text(402, NO_CAPABILITY);
@@ -995,7 +1048,8 @@ export class FakeGateway {
     const bytes = this.blob(uri.hash, uri.namespace);
     // The empty root is empty, with no proof.
     if (!this.proven.has(uri.hash) && bytes?.length !== 0) {
-      const refused = this.pay(uri, uri.hash, pointer);
+      // A size lookup gives no capability its place back.
+      const refused = this.pay(uri, uri.hash, pointer, false);
       if (refused !== undefined) return refused;
       if (bytes === undefined) return text(404, "not found\n");
       this.proven.add(uri.hash);
@@ -1021,7 +1075,10 @@ export class FakeGateway {
       (this.cached.has(uri.hash) ||
         this.blob(uri.hash, uri.namespace)?.length === 0);
     if (!free) {
-      const refused = this.pay(uri, uri.hash, pointer);
+      const whole =
+        this.blob(uri.hash, uri.namespace) !== undefined &&
+        !this.truncated.has(uri.hash);
+      const refused = this.pay(uri, uri.hash, pointer, whole);
       if (refused !== undefined) return refused;
     }
     if (uri.kind === "blob") {

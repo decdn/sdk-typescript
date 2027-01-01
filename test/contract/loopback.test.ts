@@ -9,10 +9,11 @@ import {
   DecdnError,
   hashToBase32,
   parseCapability,
+  type CapabilityRegistration,
   type DecdnClient,
+  type RegisteredTerms,
 } from "../../src/index.js";
 import pinnedCapability from "../fixtures/capability.json" with { type: "json" };
-import { dcap } from "../support/dcap.js";
 import { contract, shippedAfter, type Contract } from "./fixture.js";
 
 let c: Contract;
@@ -39,7 +40,25 @@ async function failure(p: Promise<unknown>): Promise<DecdnError> {
   throw new Error("resolved");
 }
 
-const grant = () => parseCapability(c.capability ?? "");
+/** The fixture's `PUT /_capability` body. */
+function registration(): CapabilityRegistration {
+  if (c.registration === undefined)
+    throw new Error("the fixture names no registration");
+  return c.registration;
+}
+
+/** The fixture's terms as the gateway answers them: no `hosts` for `"any"`, and no limit the terms do not set. */
+function signedTerms(): RegisteredTerms {
+  const { hosts, max_blob_mb, challenge_above_mb } = registration().terms;
+  const terms: RegisteredTerms = {};
+  if (hosts !== "any") terms.hosts = [...hosts];
+  if (max_blob_mb !== undefined) terms.max_blob_mb = BigInt(max_blob_mb);
+  if (challenge_above_mb !== undefined)
+    terms.challenge_above_mb = BigInt(challenge_above_mb);
+  return terms;
+}
+
+const grant = () => parseCapability(registration().capability);
 
 /** A raw request to the gateway's bare host, with `headers` and nothing else. */
 const raw = (path: string, init: RequestInit = {}) =>
@@ -75,11 +94,11 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
       expect(e.fallbackUri).toBeUndefined();
     });
 
-    it("refuses a registration with no scope, a scope word other than any, or a field besides them", async () => {
+    it("refuses a registration with no terms, a bare word for them, or a field besides them", async () => {
       for (const body of [
-        { capability: c.capability },
-        { capability: c.capability, scope: "*" },
-        { capability: c.capability, scope: "any", extra: 1 },
+        { capability: registration().capability },
+        { capability: registration().capability, terms: "any" },
+        { ...registration(), extra: 1 },
       ]) {
         const r = await raw("/_capability", {
           method: "PUT",
@@ -87,7 +106,7 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
           body: JSON.stringify(body),
         });
         expect(r.status, JSON.stringify(body)).toBe(422);
-        await r.arrayBuffer();
+        expect(await r.text()).toMatch(/^expected \{"capability", "terms"\}/);
       }
     });
 
@@ -100,26 +119,48 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
             pinnedCapability
               .vectors[0] as (typeof pinnedCapability.vectors)[number]
           ).token,
-          scope: "any",
+          terms: registration().terms,
         }),
       );
       expect(e.code).toBe("CONFLICT");
     });
 
-    it("registers the capability, which claims the pending key", async () => {
-      const registered = await client.loopback.registerCapability({
-        capability: c.capability ?? "",
-        scope: "any",
+    // The fake checks a signature's length alone, so only a real gateway runs
+    // this.
+    if (run?.real === true) {
+      it("refuses terms changed after they were signed, and keeps the key pending", async () => {
+        const { capability, terms } = registration();
+        for (const changed of [
+          { ...terms, hosts: ["changed.example.com"] },
+          { ...terms, max_blob_mb: 63 },
+          { ...terms, challenge_above_mb: 7 },
+        ]) {
+          const e = await failure(
+            client.loopback.registerCapability({ capability, terms: changed }),
+          );
+          expect(e.code, JSON.stringify(changed)).toBe("UNPROCESSABLE");
+          expect(e.body).toBe(
+            "the terms are not signed by the key that signed the capability",
+          );
+        }
+        const { address } = await client.loopback.delegate();
+        expect(address.toLowerCase()).toBe(grant().signer.toLowerCase());
       });
+    }
+
+    it("registers the capability, which claims the pending key", async () => {
+      const registered =
+        await client.loopback.registerCapability(registration());
       const g = grant();
       expect({
         ...registered,
         signer: registered.signer.toLowerCase(),
         pool: registered.pool.toLowerCase(),
-      }).toEqual({
+      }).toStrictEqual({
         signer: g.signer.toLowerCase(),
         pool: g.poolId.toLowerCase(),
         expiry: g.expiry,
+        ...signedTerms(),
       });
       const next = await client.loopback.delegate();
       expect(next.address.toLowerCase()).not.toBe(g.signer.toLowerCase());
@@ -131,56 +172,26 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
       const mine = held.find(
         (h) => h.signer.toLowerCase() === g.signer.toLowerCase(),
       );
-      expect(Object.keys(mine ?? {}).sort()).toEqual([
-        "cap",
-        "expiry",
-        "pool",
-        "signer",
-        "spent",
-      ]);
-      expect(mine).toMatchObject({
+      expect({
+        ...mine,
+        signer: mine?.signer.toLowerCase(),
+        pool: mine?.pool.toLowerCase(),
+      }).toStrictEqual({
         cap: g.spendingCap,
+        signer: g.signer.toLowerCase(),
+        pool: g.poolId.toLowerCase(),
         expiry: g.expiry,
         spent: false,
+        ...signedTerms(),
       });
-      expect(mine?.pool.toLowerCase()).toBe(g.poolId.toLowerCase());
     });
 
     it("refuses a second capability from the same pool on one key", async () => {
       const e = await failure(
-        client.loopback.registerCapability({
-          capability: c.capability ?? "",
-          scope: "any",
-        }),
+        client.loopback.registerCapability(registration()),
       );
       expect(e.code).toBe("CONFLICT");
     });
-
-    // A namespace scope needs the pool owner's signature, which the real
-    // gateway recovers on chain; the fake checks its shape alone, so only
-    // the fake runs this.
-    if (run?.real === false) {
-      it("registers a namespace-scoped capability and lists its namespaces", async () => {
-        const g = grant();
-        const pool = `0x${"5c".repeat(32)}`;
-        const registered = await client.loopback.registerCapability({
-          capability: dcap({ pool, signer: g.signer }),
-          scope: { namespaces: [7n, 9n], signature: `0x${"ab".repeat(65)}` },
-        });
-        expect(registered.namespaces).toEqual([7n, 9n]);
-        const held = await client.loopback.capabilities();
-        const scoped = held.find((h) => h.pool.toLowerCase() === pool);
-        expect(Object.keys(scoped ?? {}).sort()).toEqual([
-          "cap",
-          "expiry",
-          "namespaces",
-          "pool",
-          "signer",
-          "spent",
-        ]);
-        expect(scoped?.namespaces).toEqual([7n, 9n]);
-      });
-    }
 
     it("answers no preflight to a page on another origin", async () => {
       for (const path of ["/_delegate", "/_capability"]) {
