@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DecdnClient, DecdnError } from "../../src/index.js";
+import {
+  DecdnClient,
+  DecdnError,
+  parseCapability,
+  type CapabilityTerms,
+} from "../../src/index.js";
 import { EXPIRY_MARGIN_SECS, FakeGateway } from "../fake-gateway.js";
 import fixture from "../fixtures/capability.json" with { type: "json" };
 import { dcap } from "../support/dcap.js";
@@ -27,6 +32,18 @@ async function code(p: Promise<unknown>): Promise<string> {
 const POOL_A = `0x${"aa".repeat(32)}`;
 const POOL_B = `0x${"bb".repeat(32)}`;
 
+/** Terms for any request. The fake checks a signature's length alone. */
+const ANY = { hosts: "any", signature: `0x${"ab".repeat(65)}` } as const;
+
+// Registration bodies that `decdn pool assign` prints, with `--any-host` and
+// with two hosts and both limits.
+const TOKEN =
+  "dcap1:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGrq6urq6urq6urq6urq6urq6urqwAAAAAATEtAAAAAAHE_swCciyhWPtnUQNQJqctPMYh50fwXlMJ4WW45F25P-wvr_S7fT4DoES_U1eX1MIS5XKXC6nAIxs919FtFU8U78bl0Gw";
+const ASSIGNED = [
+  `{"capability":"${TOKEN}","terms":{"hosts":"any","signature":"0x68233e76903e5098a0fc7afe3aef28beadedf321b41ee55b11d2d4ba0fe5255165802b81e12b1aa0ef30f280d566f02e7cdeef10f3de04aaaefcc9e2233697fe1b"}}`,
+  `{"capability":"${TOKEN}","terms":{"hosts":["www.example.com","7.decdn.link"],"max_blob_mb":64,"challenge_above_mb":0,"signature":"0x1774ee64bb32c31c992a676392fd2b64d8157c79ba6ff8a24fa6ea5b69c382e07cd9430a775cc6eae0dea3ae4601e302c6ef4bea1687961252039d3f04e7a0991c"}}`,
+];
+
 describe("loopback API", () => {
   it("names the pending key, registers a capability that claims it, and lists it", async () => {
     const fake = new FakeGateway({ mode: "loopback" });
@@ -37,7 +54,7 @@ describe("loopback API", () => {
     fake.pending = capability.signer.toLowerCase();
     const registered = await c.loopback.registerCapability({
       capability: capability.token,
-      scope: "any",
+      terms: ANY,
     });
     expect({ ...registered, signer: registered.signer.toLowerCase() }).toEqual({
       signer: capability.signer,
@@ -66,7 +83,7 @@ describe("loopback API", () => {
     }
   });
 
-  it("sends a namespace scope as given, and reads its namespaces back as bigints", async () => {
+  it("sends the body `decdn pool assign` prints as it is, and reads the terms back", async () => {
     const fake = new FakeGateway({ mode: "loopback" });
     const bodies: string[] = [];
     const c = await DecdnClient.open({
@@ -76,36 +93,44 @@ describe("loopback API", () => {
         return fake.fetch(input, init);
       },
     });
+    const registrations = [];
+    for (const line of ASSIGNED) {
+      const body = JSON.parse(line) as {
+        capability: string;
+        terms: CapabilityTerms;
+      };
+      fake.pending = parseCapability(body.capability).signer.toLowerCase();
+      // Both lines hold one token, which one gateway registers once.
+      fake.capabilities.splice(0);
+      registrations.push(await c.loopback.registerCapability(body));
+    }
+    expect(bodies).toEqual(ASSIGNED);
+    expect(registrations[0]).not.toHaveProperty("hosts");
+    expect(registrations[0]).not.toHaveProperty("max_blob_mb");
+    expect(registrations[0]).not.toHaveProperty("challenge_above_mb");
+    const named = {
+      hosts: ["www.example.com", "7.decdn.link"],
+      max_blob_mb: 64n,
+      challenge_above_mb: 0n,
+    };
+    expect(registrations[1]).toMatchObject(named);
+    const held = await c.loopback.capabilities();
+    expect(held).toHaveLength(1);
+    expect(held[0]).toMatchObject(named);
+  });
+
+  it("sends and reads a limit past 2^53 exactly", async () => {
+    const fake = new FakeGateway({ mode: "loopback" });
+    const c = await open(fake);
     const { address } = await c.loopback.delegate();
     const big = (1n << 64n) - 1n;
-    const signature = `0x${"ab".repeat(65)}`;
-    const token = dcap({ pool: POOL_A, signer: address });
     const registered = await c.loopback.registerCapability({
-      capability: token,
-      scope: { namespaces: [7, big], signature },
+      capability: dcap({ pool: POOL_A, signer: address }),
+      terms: { ...ANY, max_blob_mb: big },
     });
-    expect(bodies).toEqual([
-      `{"capability":"${token}","scope":{"namespaces":[7,${big}],"signature":"${signature}"}}`,
-    ]);
-    expect(registered.namespaces).toEqual([7n, big]);
-    const any = await c.loopback.registerCapability({
-      capability: dcap({ pool: POOL_B, signer: address }),
-      scope: "any",
-    });
-    expect(any).not.toHaveProperty("namespaces");
-    expect(
-      (await c.loopback.capabilities()).map((l) => [l.pool, l.namespaces]),
-    ).toEqual([
-      [POOL_A, [7n, big]],
-      [POOL_B, undefined],
-    ]);
-    expect(Object.keys((await c.loopback.capabilities())[1] ?? {})).toEqual([
-      "cap",
-      "expiry",
-      "pool",
-      "signer",
-      "spent",
-    ]);
+    expect(registered.max_blob_mb).toBe(big);
+    expect(registered).not.toHaveProperty("challenge_above_mb");
+    expect((await c.loopback.capabilities())[0]?.max_blob_mb).toBe(big);
   });
 
   it("holds capabilities from several pools on one key, one per pool", async () => {
@@ -114,17 +139,17 @@ describe("loopback API", () => {
     const { address } = await c.loopback.delegate();
     await c.loopback.registerCapability({
       capability: dcap({ pool: POOL_A, signer: address }),
-      scope: "any",
+      terms: ANY,
     });
     await c.loopback.registerCapability({
       capability: dcap({ pool: POOL_B, signer: address }),
-      scope: "any",
+      terms: ANY,
     });
     expect(
       await code(
         c.loopback.registerCapability({
           capability: dcap({ pool: POOL_A, signer: address, cap: 5n }),
-          scope: "any",
+          terms: ANY,
         }),
       ),
     ).toBe("CONFLICT");
@@ -142,7 +167,7 @@ describe("loopback API", () => {
       await code(
         c.loopback.registerCapability({
           capability: capability.token,
-          scope: "any",
+          terms: ANY,
         }),
       ),
     ).toBe("CONFLICT");
@@ -159,25 +184,28 @@ describe("loopback API", () => {
     ]) {
       expect(
         await code(
-          c.loopback.registerCapability({ capability: bad, scope: "any" }),
+          c.loopback.registerCapability({ capability: bad, terms: ANY }),
         ),
         bad,
       ).toBe("UNPROCESSABLE");
     }
     const good = dcap({ pool: POOL_A, signer: address });
-    const signature = `0x${"ab".repeat(65)}`;
+    const { signature } = ANY;
     for (const body of [
       `{"capability":"${good}"}`,
-      `{"capability":"${good}","scope":"*"}`,
-      `{"capability":"${good}","scope":null}`,
-      `{"capability":"${good}","scope":"any","extra":1}`,
-      `{"capability":"${good}","scope":{"namespaces":[],"signature":"${signature}"}}`,
-      `{"capability":"${good}","scope":{"namespaces":["7"],"signature":"${signature}"}}`,
-      `{"capability":"${good}","scope":{"namespaces":[1.5],"signature":"${signature}"}}`,
-      `{"capability":"${good}","scope":{"namespaces":[18446744073709551616],"signature":"${signature}"}}`,
-      `{"capability":"${good}","scope":{"namespaces":[7],"signature":"0xab"}}`,
-      `{"capability":"${good}","scope":{"namespaces":[7]}}`,
-      `{"capability":"${good}","scope":{"namespaces":[7],"signature":"${signature}","x":1}}`,
+      `{"capability":"${good}","terms":"any"}`,
+      `{"capability":"${good}","terms":null}`,
+      `{"capability":"${good}","terms":{"hosts":"any"}}`,
+      `{"capability":"${good}","terms":{"signature":"${signature}"}}`,
+      `{"capability":"${good}","terms":{"hosts":"*","signature":"${signature}"}}`,
+      `{"capability":"${good}","terms":{"hosts":[7],"signature":"${signature}"}}`,
+      `{"capability":"${good}","terms":{"hosts":"any","signature":"${signature}"},"extra":1}`,
+      `{"capability":"${good}","terms":{"hosts":"any","signature":"${signature}","extra":1}}`,
+      `{"capability":"${good}","terms":{"hosts":"any","max_blob_mb":"7","signature":"${signature}"}}`,
+      `{"capability":"${good}","terms":{"hosts":"any","max_blob_mb":1.5,"signature":"${signature}"}}`,
+      `{"capability":"${good}","terms":{"hosts":"any","challenge_above_mb":-1,"signature":"${signature}"}}`,
+      `{"capability":"${good}","terms":{"hosts":"any","challenge_above_mb":18446744073709551616,"signature":"${signature}"}}`,
+      `{"capability":"${good}","terms":{"hosts":"any","signature":"0xab"}}`,
     ]) {
       const r = await fake.fetch(`${fake.url}/_capability`, {
         method: "PUT",
@@ -185,39 +213,56 @@ describe("loopback API", () => {
       });
       expect(r.status, body).toBe(422);
     }
+    // Terms the SDK can write and the gateway refuses.
+    for (const terms of [
+      { ...ANY, max_blob_mb: 0 },
+      { ...ANY, hosts: [] },
+      { ...ANY, hosts: Array.from({ length: 17 }, (_, i) => `h${i}.example`) },
+      { ...ANY, hosts: ["WWW.example.com"] },
+      { ...ANY, hosts: ["www.example.com:443"] },
+      { ...ANY, hosts: ["www.example.com."] },
+      { ...ANY, hosts: ["*.example.com"] },
+      { ...ANY, hosts: ["localhost"] },
+    ]) {
+      expect(
+        await code(c.loopback.registerCapability({ capability: good, terms })),
+        JSON.stringify(terms),
+      ).toBe("UNPROCESSABLE");
+    }
     expect(fake.capabilities).toHaveLength(0);
-    // The gateway reads a scope signature's length only once it holds the key.
+    // The gateway reads the terms signature only once it holds the key.
     const unheld = await fake.fetch(`${fake.url}/_capability`, {
       method: "PUT",
-      body: `{"capability":"${capability.token}","scope":{"namespaces":[7],"signature":"0xab"}}`,
+      body: `{"capability":"${capability.token}","terms":{"hosts":"any","signature":"0xab"}}`,
     });
     expect(unheld.status).toBe(409);
     const seen = fake.seen.length;
-    for (const scope of [
+    for (const terms of [
       undefined,
-      { namespaces: [0.5], signature },
-      { namespaces: [], signature },
-      { namespaces: [0n], signature },
-      { namespaces: [-1], signature },
-      { namespaces: [1n << 64n], signature },
-      { namespaces: [true], signature },
-      { namespaces: ["7"], signature },
-      { namespaces: [null], signature },
-      { namespaces: [undefined], signature },
-      { namespaces: ["x"], signature },
-      { namespaces: [{}], signature },
-      { namespaces: [7n] },
-      { namespaces: [7n], signature: "0xab" },
-      { namespaces: [7n], signature: `0x${"zz".repeat(65)}` },
+      null,
+      "any",
+      {},
+      { signature },
+      { hosts: "*", signature },
+      { hosts: [7], signature },
+      { hosts: "any" },
+      { hosts: "any", signature: "0xab" },
+      { hosts: "any", signature: `0x${"zz".repeat(65)}` },
+      { hosts: "any", signature, namespaces: [7] },
+      { hosts: "any", signature, max_blob_mb: 0.5 },
+      { hosts: "any", signature, max_blob_mb: "7" },
+      { hosts: "any", signature, max_blob_mb: null },
+      { hosts: "any", signature, challenge_above_mb: -1 },
+      { hosts: "any", signature, challenge_above_mb: 1n << 64n },
     ]) {
       expect(
         await code(
           c.loopback.registerCapability({
             capability: good,
-            scope: scope as unknown as "any",
+            terms: terms as unknown as CapabilityTerms,
           }),
         ),
-        JSON.stringify(scope, (_k, v: unknown) =>
+        JSON.stringify(terms, (_k, v: unknown) =>
           typeof v === "bigint" ? String(v) : v,
         ),
       ).toBe("CONFIG");
@@ -243,7 +288,7 @@ describe("loopback API", () => {
     registerCapability: {
       path: "/_capability",
       call: (c: DecdnClient) =>
-        c.loopback.registerCapability({ capability: "dcap1:x", scope: "any" }),
+        c.loopback.registerCapability({ capability: "dcap1:x", terms: ANY }),
       good: { signer: SIGNER, pool: POOL_A, expiry: 9 },
       missing: "pool",
       wrong: { signer: SIGNER, pool: POOL_A, expiry: "9" },
@@ -260,7 +305,7 @@ describe("loopback API", () => {
           cap: 1,
           expiry: 9,
           spent: false,
-          namespaces: [7, "8"],
+          hosts: ["www.example.com", 8],
         },
       ],
     },
@@ -337,12 +382,12 @@ describe("loopback payment", () => {
     const first = (await c.loopback.delegate()).address;
     await c.loopback.registerCapability({
       capability: dcap({ pool: POOL_A, signer: first }),
-      scope: "any",
+      terms: ANY,
     });
     const second = (await c.loopback.delegate()).address;
     await c.loopback.registerCapability({
       capability: dcap({ pool: POOL_B, signer: second }),
-      scope: "any",
+      terms: ANY,
     });
     await (await c.get(`decdn:${one}`)).bytes();
     expect(fake.paid.map((r) => r.pool)).toEqual([POOL_A]);
@@ -362,48 +407,21 @@ describe("loopback payment", () => {
     expect(fake.paid).toHaveLength(2);
   });
 
-  it("pays with a namespace-scoped capability only for content that names one of its namespaces", async () => {
+  it("pays in registration order whatever hosts the terms name", async () => {
     const fake = new FakeGateway({ mode: "loopback" });
-    const [one, two] = ["one", "two"].map((s) => fake.addBlob(s));
+    const one = fake.addBlob("one");
     const c = await open(fake);
     const { address } = await c.loopback.delegate();
     await c.loopback.registerCapability({
       capability: dcap({ pool: POOL_A, signer: address }),
-      scope: { namespaces: [7n], signature: `0x${"ab".repeat(65)}` },
+      terms: { ...ANY, hosts: ["www.example.com"] },
     });
-    expect(await code(c.get(`decdn:${one}`))).toBe("PAYMENT_REQUIRED");
-    expect(await code(c.get(`decdn:${one}?ns=9`))).toBe("PAYMENT_REQUIRED");
-    expect(await (await c.get(`decdn:${one}?ns=7`)).text()).toBe("one");
-    expect(fake.paid.map((r) => r.pool)).toEqual([POOL_A]);
     await c.loopback.registerCapability({
       capability: dcap({ pool: POOL_B, signer: address }),
-      scope: "any",
+      terms: ANY,
     });
-    expect(await (await c.get(`decdn:${two}`)).text()).toBe("two");
-    expect(fake.paid.map((r) => r.pool)).toEqual([POOL_A, POOL_B]);
-  });
-
-  it("pays a request that names a namespace with a capability scoped to it before an earlier any one", async () => {
-    const fake = new FakeGateway({ mode: "loopback" });
-    const [one, two] = ["one", "two"].map((s) => fake.addBlob(s));
-    const c = await open(fake);
-    const first = (await c.loopback.delegate()).address;
-    await c.loopback.registerCapability({
-      capability: dcap({ pool: POOL_A, signer: first }),
-      scope: "any",
-    });
-    const second = (await c.loopback.delegate()).address;
-    await c.loopback.registerCapability({
-      capability: dcap({ pool: POOL_B, signer: second }),
-      scope: { namespaces: [7n], signature: `0x${"ab".repeat(65)}` },
-    });
-    expect((await c.loopback.capabilities()).map((l) => l.pool)).toEqual([
-      POOL_A,
-      POOL_B,
-    ]);
-    await (await c.get(`decdn:${one}?ns=7`)).bytes();
-    await (await c.get(`decdn:${two}`)).bytes();
-    expect(fake.paid.map((r) => r.pool)).toEqual([POOL_B, POOL_A]);
+    expect(await (await c.get(`decdn:${one}?ns=7`)).text()).toBe("one");
+    expect(fake.paid.map((r) => r.pool)).toEqual([POOL_A]);
   });
 
   it("skips a capability inside the expiry margin", async () => {

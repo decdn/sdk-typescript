@@ -113,12 +113,11 @@ export async function errorOf(response: Response): Promise<DecdnError> {
 
 /**
  * What `read` makes of `text`, the gateway's success answer to `path`, parsed
- * as JSON with the integer values of `fields`, and the integers of a list
- * under one of `fields`, read as `bigint`: the gateway writes u64 ids, caps
- * and expiries as JSON numbers, which may exceed 2^53. `read` takes the
- * fields it returns with `record`, `str`, `big`, `bool` and `bigs`. `HTTP`,
- * carrying the body, for an answer that is not JSON or lacks a field its
- * contract names, or has one of another type.
+ * as JSON with the integer values of `fields` read as `bigint`: the gateway
+ * writes u64 ids, caps and expiries as JSON numbers, which may exceed 2^53.
+ * `read` takes the fields it returns with `record`, `str`, `strs`, `big` and
+ * `bool`. `HTTP`, carrying the body, for an answer that is not JSON or lacks
+ * a field its contract names, or has one of another type.
  */
 export function readJson<T>(
   path: string,
@@ -168,16 +167,12 @@ export function bool(o: Record<string, unknown>, key: string): boolean {
   return value;
 }
 
-/** @internal The integer list `o[key]`, one of `readJson`'s `fields`, or `undefined` when absent; `TypeError` otherwise. */
-export function bigs(
-  o: Record<string, unknown>,
-  key: string,
-): bigint[] | undefined {
+/** @internal The string list `o[key]`; `TypeError` otherwise. */
+export function strs(o: Record<string, unknown>, key: string): string[] {
   const value = o[key];
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value) || !value.every((v) => typeof v === "bigint"))
-    throw new TypeError(`${key} is not a list of integers`);
-  return value as bigint[];
+  if (!Array.isArray(value) || !value.every((v) => typeof v === "string"))
+    throw new TypeError(`${key} is not a list of strings`);
+  return value as string[];
 }
 
 /**
@@ -190,16 +185,12 @@ const BIG_JSON = "\\u0000big:";
 function parseBig(text: string, fields: string[]): unknown {
   const names = fields.join("|");
   const quoted = text.replace(
-    new RegExp(`("(?:${names})"\\s*:\\s*)(\\d+|\\[[\\d\\s,]*\\])`, "g"),
-    (_match, head: string, value: string) =>
-      `${head}${value.replace(/\d+/g, `"${BIG_JSON}$&"`)}`,
+    new RegExp(`("(?:${names})"\\s*:\\s*)(\\d+)`, "g"),
+    `$1"${BIG_JSON}$2"`,
   );
-  const toBig = (value: unknown) =>
-    typeof value === "string" && value.startsWith(BIG)
+  return JSON.parse(quoted, (key, value: unknown) =>
+    fields.includes(key) && typeof value === "string" && value.startsWith(BIG)
       ? BigInt(value.slice(BIG.length))
-      : value;
-  return JSON.parse(quoted, (key, value: unknown) => {
-    if (!fields.includes(key)) return value;
-    return Array.isArray(value) ? value.map(toBig) : toBig(value);
-  });
+      : value,
+  );
 }

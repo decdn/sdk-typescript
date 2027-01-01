@@ -626,17 +626,18 @@ describe("public context", () => {
     }
   });
 
-  it("pays with a namespace-scoped capability only on its pointer's host, for the pointer's bundle", async () => {
+  it("pays with a host-scoped capability only on its pointer's host, for the pointer's bundle", async () => {
     const { fake, bundle, blob } = publicFake(false);
     fake.capabilities.push({
       signer: "0x00000000000000000000000000000000000000a1",
       pool: `0x${"11".repeat(32)}`,
       cap: 10_000_000n,
       expiry: 1_900_000_000n,
-      namespaces: [7n],
+      hosts: ["7.decdn.test"],
       spent: false,
     });
     fake.pointers.set(7n, bundle.hash);
+    fake.pointers.set(8n, bundle.hash);
     const label = hashToBase32(bundle.hash);
     const cors = { headers: { "sec-fetch-mode": "cors" } };
     for (const url of [
@@ -646,6 +647,7 @@ describe("public context", () => {
       expect((await fake.fetch(url, cors)).status, url).toBe(200);
     }
     for (const url of [
+      "http://8.decdn.test/a.txt",
       `http://7-${label}.decdn.test/a.txt`,
       `http://decdn.test/${blob}?ns=7`,
       `http://7.decdn.test/_decdn/${blob}`,

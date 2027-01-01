@@ -9,6 +9,7 @@ import {
   DecdnError,
   hashToBase32,
   parseCapability,
+  type CapabilityRegistration,
   type DecdnClient,
 } from "../../src/index.js";
 import pinnedCapability from "../fixtures/capability.json" with { type: "json" };
@@ -39,7 +40,14 @@ async function failure(p: Promise<unknown>): Promise<DecdnError> {
   throw new Error("resolved");
 }
 
-const grant = () => parseCapability(c.capability ?? "");
+/** The fixture's `PUT /_capability` body. */
+function registration(): CapabilityRegistration {
+  if (c.registration === undefined)
+    throw new Error("the fixture names no registration");
+  return c.registration;
+}
+
+const grant = () => parseCapability(registration().capability);
 
 /** A raw request to the gateway's bare host, with `headers` and nothing else. */
 const raw = (path: string, init: RequestInit = {}) =>
@@ -75,11 +83,11 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
       expect(e.fallbackUri).toBeUndefined();
     });
 
-    it("refuses a registration with no scope, a scope word other than any, or a field besides them", async () => {
+    it("refuses a registration with no terms, a bare word for them, or a field besides them", async () => {
       for (const body of [
-        { capability: c.capability },
-        { capability: c.capability, scope: "*" },
-        { capability: c.capability, scope: "any", extra: 1 },
+        { capability: registration().capability },
+        { capability: registration().capability, terms: "any" },
+        { ...registration(), extra: 1 },
       ]) {
         const r = await raw("/_capability", {
           method: "PUT",
@@ -87,7 +95,7 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
           body: JSON.stringify(body),
         });
         expect(r.status, JSON.stringify(body)).toBe(422);
-        await r.arrayBuffer();
+        expect(await r.text()).toMatch(/^expected \{"capability", "terms"\}/);
       }
     });
 
@@ -100,17 +108,15 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
             pinnedCapability
               .vectors[0] as (typeof pinnedCapability.vectors)[number]
           ).token,
-          scope: "any",
+          terms: registration().terms,
         }),
       );
       expect(e.code).toBe("CONFLICT");
     });
 
     it("registers the capability, which claims the pending key", async () => {
-      const registered = await client.loopback.registerCapability({
-        capability: c.capability ?? "",
-        scope: "any",
-      });
+      const registered =
+        await client.loopback.registerCapability(registration());
       const g = grant();
       expect({
         ...registered,
@@ -148,37 +154,41 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
 
     it("refuses a second capability from the same pool on one key", async () => {
       const e = await failure(
-        client.loopback.registerCapability({
-          capability: c.capability ?? "",
-          scope: "any",
-        }),
+        client.loopback.registerCapability(registration()),
       );
       expect(e.code).toBe("CONFLICT");
     });
 
-    // A namespace scope needs the pool owner's signature, which the real
-    // gateway recovers on chain; the fake checks its shape alone, so only
-    // the fake runs this.
+    // The fixture's terms name no host, and the suite holds no key to sign
+    // others with. The fake checks a signature's length alone, so only the
+    // fake runs this.
     if (run?.real === false) {
-      it("registers a namespace-scoped capability and lists its namespaces", async () => {
+      it("registers a capability with hosts and limits, and lists them", async () => {
         const g = grant();
         const pool = `0x${"5c".repeat(32)}`;
+        const terms = {
+          hosts: ["www.example.com"],
+          max_blob_mb: 64n,
+          challenge_above_mb: 0n,
+        };
         const registered = await client.loopback.registerCapability({
           capability: dcap({ pool, signer: g.signer }),
-          scope: { namespaces: [7n, 9n], signature: `0x${"ab".repeat(65)}` },
+          terms: { ...terms, signature: `0x${"ab".repeat(65)}` },
         });
-        expect(registered.namespaces).toEqual([7n, 9n]);
+        expect(registered).toMatchObject(terms);
         const held = await client.loopback.capabilities();
         const scoped = held.find((h) => h.pool.toLowerCase() === pool);
         expect(Object.keys(scoped ?? {}).sort()).toEqual([
           "cap",
+          "challenge_above_mb",
           "expiry",
-          "namespaces",
+          "hosts",
+          "max_blob_mb",
           "pool",
           "signer",
           "spent",
         ]);
-        expect(scoped?.namespaces).toEqual([7n, 9n]);
+        expect(scoped).toMatchObject(terms);
       });
     }
 
