@@ -16,10 +16,11 @@ import { integer } from "./pointer.js";
  * that `decdn pool assign` prints, and the SDK sends them as given. Each is
  * part of what was signed, so a changed, added or omitted one is refused.
  *
- * The signature is EIP-712 over `CapabilityTerms(address signer,bytes32
- * poolId,bool anyHost,string[] hosts,uint64[] maxBlobMb,uint64[]
- * challengeAboveMb)` in the domain `decdn-capability-terms`, version `1`,
- * with the chain id and the PaymentPool as verifying contract. `anyHost` is
+ * The signature is EIP-712 over `CapabilityTerms(bytes32 capability,bool
+ * anyHost,string[] hosts,uint64[] maxBlobMb,uint64[] challengeAboveMb)` in the
+ * domain `decdn-capability-terms`, version `1`, with the chain id and the
+ * PaymentPool as verifying contract. `capability` is the EIP-712 signing hash
+ * of the capability, so the terms serve that capability alone. `anyHost` is
  * true, with no `hosts`, for `"any"`; a limit is a list of one value, or an
  * empty one when absent
  * ([capabilities](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#capabilities)).

@@ -197,10 +197,11 @@ that signed the capability (the pool's owner or one of its issuers):
 - `challenge_above_mb`: the size in MiB above which it pays only for a client
   that passed a public gateway's challenge. Optional.
 
-The signature is EIP-712 over `CapabilityTerms(address signer,bytes32
-poolId,bool anyHost,string[] hosts,uint64[] maxBlobMb,uint64[]
-challengeAboveMb)` (domain `decdn-capability-terms`, version `1`, the chain
-id, and the PaymentPool as verifying contract). `anyHost` is true, with no
+The signature is EIP-712 over `CapabilityTerms(bytes32 capability,bool
+anyHost,string[] hosts,uint64[] maxBlobMb,uint64[] challengeAboveMb)` (domain
+`decdn-capability-terms`, version `1`, the chain id, and the PaymentPool as
+verifying contract). `capability` is the EIP-712 signing hash of the
+capability, so the terms serve that capability alone. `anyHost` is true, with no
 `hosts`, for `"any"`; a limit is a list of one value, or an empty one when
 absent. The SDK sends the terms as given and signs nothing, so pass on exactly
 what was signed:
