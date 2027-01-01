@@ -11,9 +11,9 @@ import {
   parseCapability,
   type CapabilityRegistration,
   type DecdnClient,
+  type RegisteredTerms,
 } from "../../src/index.js";
 import pinnedCapability from "../fixtures/capability.json" with { type: "json" };
-import { dcap } from "../support/dcap.js";
 import { contract, shippedAfter, type Contract } from "./fixture.js";
 
 let c: Contract;
@@ -45,6 +45,17 @@ function registration(): CapabilityRegistration {
   if (c.registration === undefined)
     throw new Error("the fixture names no registration");
   return c.registration;
+}
+
+/** The fixture's terms as the gateway answers them: no `hosts` for `"any"`, and no limit the terms do not set. */
+function signedTerms(): RegisteredTerms {
+  const { hosts, max_blob_mb, challenge_above_mb } = registration().terms;
+  const terms: RegisteredTerms = {};
+  if (hosts !== "any") terms.hosts = [...hosts];
+  if (max_blob_mb !== undefined) terms.max_blob_mb = BigInt(max_blob_mb);
+  if (challenge_above_mb !== undefined)
+    terms.challenge_above_mb = BigInt(challenge_above_mb);
+  return terms;
 }
 
 const grant = () => parseCapability(registration().capability);
@@ -120,9 +131,9 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
       it("refuses terms changed after they were signed, and keeps the key pending", async () => {
         const { capability, terms } = registration();
         for (const changed of [
-          { ...terms, hosts: ["www.example.com"] },
-          { ...terms, max_blob_mb: 1 },
-          { ...terms, challenge_above_mb: 0 },
+          { ...terms, hosts: ["changed.example.com"] },
+          { ...terms, max_blob_mb: 63 },
+          { ...terms, challenge_above_mb: 7 },
         ]) {
           const e = await failure(
             client.loopback.registerCapability({ capability, terms: changed }),
@@ -145,10 +156,11 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
         ...registered,
         signer: registered.signer.toLowerCase(),
         pool: registered.pool.toLowerCase(),
-      }).toEqual({
+      }).toStrictEqual({
         signer: g.signer.toLowerCase(),
         pool: g.poolId.toLowerCase(),
         expiry: g.expiry,
+        ...signedTerms(),
       });
       const next = await client.loopback.delegate();
       expect(next.address.toLowerCase()).not.toBe(g.signer.toLowerCase());
@@ -160,19 +172,18 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
       const mine = held.find(
         (h) => h.signer.toLowerCase() === g.signer.toLowerCase(),
       );
-      expect(Object.keys(mine ?? {}).sort()).toEqual([
-        "cap",
-        "expiry",
-        "pool",
-        "signer",
-        "spent",
-      ]);
-      expect(mine).toMatchObject({
+      expect({
+        ...mine,
+        signer: mine?.signer.toLowerCase(),
+        pool: mine?.pool.toLowerCase(),
+      }).toStrictEqual({
         cap: g.spendingCap,
+        signer: g.signer.toLowerCase(),
+        pool: g.poolId.toLowerCase(),
         expiry: g.expiry,
         spent: false,
+        ...signedTerms(),
       });
-      expect(mine?.pool.toLowerCase()).toBe(g.poolId.toLowerCase());
     });
 
     it("refuses a second capability from the same pool on one key", async () => {
@@ -181,39 +192,6 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
       );
       expect(e.code).toBe("CONFLICT");
     });
-
-    // The fixture's terms name no host, and the suite holds no key to sign
-    // others with. The fake checks a signature's length alone, so only the
-    // fake runs this.
-    if (run?.real === false) {
-      it("registers a capability with hosts and limits, and lists them", async () => {
-        const g = grant();
-        const pool = `0x${"5c".repeat(32)}`;
-        const terms = {
-          hosts: ["www.example.com"],
-          max_blob_mb: 64n,
-          challenge_above_mb: 0n,
-        };
-        const registered = await client.loopback.registerCapability({
-          capability: dcap({ pool, signer: g.signer }),
-          terms: { ...terms, signature: `0x${"ab".repeat(65)}` },
-        });
-        expect(registered).toMatchObject(terms);
-        const held = await client.loopback.capabilities();
-        const scoped = held.find((h) => h.pool.toLowerCase() === pool);
-        expect(Object.keys(scoped ?? {}).sort()).toEqual([
-          "cap",
-          "challenge_above_mb",
-          "expiry",
-          "hosts",
-          "max_blob_mb",
-          "pool",
-          "signer",
-          "spent",
-        ]);
-        expect(scoped).toMatchObject(terms);
-      });
-    }
 
     it("answers no preflight to a page on another origin", async () => {
       for (const path of ["/_delegate", "/_capability"]) {

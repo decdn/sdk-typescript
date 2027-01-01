@@ -64,6 +64,14 @@ export interface Contract {
 /** Terms for any request, as the fake takes them: it checks a signature's length alone. */
 const ANY_HOST = { hosts: "any", signature: `0x${"ab".repeat(65)}` } as const;
 
+/** Terms with every field set. */
+const RESTRICTED = {
+  hosts: ["www.example.com"],
+  max_blob_mb: 64,
+  challenge_above_mb: 0,
+  signature: ANY_HOST.signature,
+};
+
 const fromHex = (s: string) => new Uint8Array(Buffer.from(s, "hex"));
 
 /** Deterministic bytes, distinct per seed (xorshift32). */
@@ -144,9 +152,12 @@ async function fake(
     // flavour issued to it from its own pool.
     const res = await gw.fetch(`${gw.url}/_delegate`);
     const { address } = (await res.json()) as { address: string };
-    file.capabilities = ["c1", "c2"].map((b) => ({
-      capability: dcap({ pool: `0x${b.repeat(32)}`, signer: address }),
-      terms: ANY_HOST,
+    file.capabilities = [
+      { pool: "c1", terms: RESTRICTED },
+      { pool: "c2", terms: ANY_HOST },
+    ].map(({ pool, terms }) => ({
+      capability: dcap({ pool: `0x${pool.repeat(32)}`, signer: address }),
+      terms,
     }));
   }
   return { ...file, close: listener.close };
