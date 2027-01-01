@@ -634,7 +634,6 @@ describe("public context", () => {
       cap: 10_000_000n,
       expiry: 1_900_000_000n,
       hosts: ["7.decdn.test"],
-      spent: false,
     });
     fake.pointers.set(7n, bundle.hash);
     fake.pointers.set(8n, bundle.hash);
@@ -655,6 +654,36 @@ describe("public context", () => {
       expect((await fake.fetch(url, cors)).status, url).toBe(503);
     }
     expect(fake.paid).toHaveLength(2);
+  });
+
+  it("names a pointer's host with no port, and keeps an order of payment for each host", async () => {
+    const fake = new FakeGateway({ mode: "public", host: "decdn.test:8484" });
+    const bundle = fake.addBundle({ "a.txt": "abc" });
+    const scoped = `0x${"22".repeat(32)}`;
+    const held = { cap: 10_000_000n, expiry: 1_900_000_000n };
+    fake.capabilities.push({
+      ...held,
+      signer: "0x00000000000000000000000000000000000000a2",
+      pool: scoped,
+      hosts: ["7.decdn.test", "8.decdn.test"],
+    });
+    fake.fund();
+    fake.pointers.set(7n, bundle.hash);
+    fake.pointers.set(8n, bundle.hash);
+    const get = async (ns: number) => {
+      const r = await fake.fetch(`http://${ns}.decdn.test:8484/a.txt`, {
+        headers: { "sec-fetch-mode": "cors" },
+      });
+      expect(r.status).toBe(200);
+      return fake.paid.at(-1)?.pool;
+    };
+    expect(await get(7)).toBe(scoped);
+    fake.drained.add(scoped);
+    const other = await get(7);
+    expect(other).not.toBe(scoped);
+    fake.drained.clear();
+    expect(await get(7)).toBe(other);
+    expect(await get(8)).toBe(scoped);
   });
 
   it("serves a blob its cache holds whole when nothing can pay", async () => {
@@ -1114,7 +1143,6 @@ describe("loopback context", () => {
       pool: `0x${"11".repeat(32)}`,
       cap: 10_000_000n,
       expiry: 1_900_000_000n,
-      spent: false,
     });
     return { fake, bundle, blob };
   }

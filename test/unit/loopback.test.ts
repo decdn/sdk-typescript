@@ -31,6 +31,8 @@ async function code(p: Promise<unknown>): Promise<string> {
 
 const POOL_A = `0x${"aa".repeat(32)}`;
 const POOL_B = `0x${"bb".repeat(32)}`;
+const POOL_C = `0x${"cc".repeat(32)}`;
+const POOL_D = `0x${"dd".repeat(32)}`;
 
 /** Terms for any request. The fake checks a signature's length alone. */
 const ANY = { hosts: "any", signature: `0x${"ab".repeat(65)}` } as const;
@@ -202,6 +204,7 @@ describe("loopback API", () => {
       `{"capability":"${good}","terms":{"hosts":"any","signature":"${signature}"},"extra":1}`,
       `{"capability":"${good}","terms":{"hosts":"any","signature":"${signature}","extra":1}}`,
       `{"capability":"${good}","terms":{"hosts":"any","max_blob_mb":"7","signature":"${signature}"}}`,
+      `{"capability":"${good}","terms":{"hosts":"any","max_blob_mb":"#7","signature":"${signature}"}}`,
       `{"capability":"${good}","terms":{"hosts":"any","max_blob_mb":1.5,"signature":"${signature}"}}`,
       `{"capability":"${good}","terms":{"hosts":"any","challenge_above_mb":-1,"signature":"${signature}"}}`,
       `{"capability":"${good}","terms":{"hosts":"any","challenge_above_mb":18446744073709551616,"signature":"${signature}"}}`,
@@ -245,6 +248,7 @@ describe("loopback API", () => {
       { signature },
       { hosts: "*", signature },
       { hosts: [7], signature },
+      { hosts: new Array<string>(1), signature },
       { hosts: "any" },
       { hosts: "any", signature: "0xab" },
       { hosts: "any", signature: `0x${"zz".repeat(65)}` },
@@ -373,11 +377,16 @@ describe("loopback API", () => {
 });
 
 describe("loopback payment", () => {
-  it("pays with the first usable capability in registration order, and moves on from a spent one", async () => {
+  it("pays in registration order, and last with a capability whose pull stopped for funding", async () => {
     const fake = new FakeGateway({ mode: "loopback" });
-    const [one, two, three] = ["one", "two", "three"].map((s) =>
-      fake.addBlob(s),
-    );
+    const [one, two, three, four, five, six] = [
+      "one",
+      "two",
+      "three",
+      "four",
+      "five",
+      "six",
+    ].map((s) => fake.addBlob(s));
     const c = await open(fake);
     const first = (await c.loopback.delegate()).address;
     await c.loopback.registerCapability({
@@ -397,7 +406,7 @@ describe("loopback payment", () => {
     expect(
       (await c.loopback.capabilities()).map((l) => [l.pool, l.spent]),
     ).toEqual([
-      [POOL_A, true],
+      [POOL_A, false],
       [POOL_B, false],
     ]);
     fake.drained.add(POOL_B);
@@ -405,6 +414,31 @@ describe("loopback payment", () => {
     // A blob the cache holds whole needs no capability.
     expect(await (await c.get(`decdn:${one}`)).text()).toBe("one");
     expect(fake.paid).toHaveLength(2);
+    // Both pay last now, A after B: it stopped again in the last request.
+    const register = async (pool: string) => {
+      const signer = (await c.loopback.delegate()).address;
+      await c.loopback.registerCapability({
+        capability: dcap({ pool, signer }),
+        terms: ANY,
+      });
+    };
+    const payer = () => fake.paid.at(-1)?.pool;
+    fake.drained.clear();
+    fake.truncated.add(three as string);
+    const cut = await c.get(`decdn:${three}`);
+    await expect(cut.bytes()).rejects.toThrow();
+    expect(payer()).toBe(POOL_B);
+    // The cut pull gave B no place back, so a new capability pays before it.
+    await register(POOL_C);
+    await (await c.get(`decdn:${four}`)).bytes();
+    expect(payer()).toBe(POOL_C);
+    fake.drained.add(POOL_C);
+    await (await c.get(`decdn:${five}`)).bytes();
+    expect(payer()).toBe(POOL_B);
+    // That pull ended whole, so B pays in its place again.
+    await register(POOL_D);
+    await (await c.get(`decdn:${six}`)).bytes();
+    expect(payer()).toBe(POOL_B);
   });
 
   it("pays in registration order whatever hosts the terms name", async () => {
@@ -433,14 +467,12 @@ describe("loopback payment", () => {
         pool: POOL_A,
         cap: 1n,
         expiry: BigInt(Math.floor(Date.now() / 1000)) + 60n,
-        spent: false,
       },
       {
         signer: "0x02",
         pool: POOL_B,
         cap: 1n,
         expiry: 1_900_000_000n,
-        spent: false,
       },
     );
     const c = await open(fake);

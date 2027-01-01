@@ -219,10 +219,10 @@ await client.loopback.registerCapability({
 ```
 
 A key holds one capability per pool, and may hold capabilities from several
-pools. Of the capabilities that are not spent and not within the nodes'
-expiry margin (one redeem interval plus 120 s, 420 s by default), the gateway
-pays with the earliest registered one. One whose pull stopped for funding pays
-last, until a pull it pays for ends whole
+pools. Of the capabilities that are not within the nodes' expiry margin (one
+redeem interval plus 120 s, 420 s by default), the gateway pays with the
+earliest registered one. One whose pull stopped for funding pays last, until a
+pull it pays for ends whole
 ([order of payment](https://github.com/decdn/decdn/blob/main/adr/appendix-gateway.md#order-of-payment)).
 `client.loopback.capabilities()` lists them in registration order. With none that can
 pay, content the gateway must pull fails with `PAYMENT_REQUIRED`; a blob its

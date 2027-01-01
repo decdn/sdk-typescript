@@ -167,7 +167,6 @@ export interface Registered {
   /** Its terms' size limits, in MiB, which the fake lists and does not apply. */
   max_blob_mb?: bigint;
   challenge_above_mb?: bigint;
-  spent: boolean;
 }
 
 /** The terms of a registration as the gateway parses them. */
@@ -182,13 +181,16 @@ const HOST =
 
 /**
  * `body` with each number that is a size limit as the string `"#<n>"`, so a
- * u64 past 2^53 parses exactly and a string stays distinguishable.
+ * u64 past 2^53 parses exactly. A limit that is a string itself becomes
+ * `"string <s>"`, so it never reads as a number.
  */
 function quoteLimits(body: string): string {
-  return body.replace(
-    /("(?:max_blob_mb|challenge_above_mb)"\s*:\s*)(-?\d[\d.eE+-]*)/g,
-    '$1"#$2"',
-  );
+  return body
+    .replace(/("(?:max_blob_mb|challenge_above_mb)"\s*:\s*)"/g, '$1"string ')
+    .replace(
+      /("(?:max_blob_mb|challenge_above_mb)"\s*:\s*)(-?\d[\d.eE+-]*)/g,
+      '$1"#$2"',
+    );
 }
 
 /**
@@ -307,8 +309,15 @@ export class FakeGateway {
   readonly keys = new Set<string>();
   /** Capabilities in registration order, as `GET /_capability` lists them. */
   readonly capabilities: Registered[] = [];
-  /** Pools (lowercase) whose pulls stop for funding: a capability on one is spent when it next pays. */
+  /** Pools (lowercase) whose pulls stop for funding: the next capability takes the pull, and one on such a pool pays last from then on. */
   readonly drained = new Set<string>();
+  /**
+   * The capabilities that pay last after a funding stop, in the order they
+   * stopped: by the pointer's host the request was on, and under `undefined`
+   * for every other request. A gateway makes one that stopped on more than 16
+   * hosts pay last on all of them, which the fake does not.
+   */
+  private readonly stopped = new Map<string | undefined, Registered[]>();
   /** The capability that paid each pull, in order. */
   readonly paid: Registered[] = [];
   /** Raw blobs the gateway's pulls delivered whole: its cache serves them with nothing that pays. */
@@ -333,7 +342,6 @@ export class FakeGateway {
       pool: `0x${"11".repeat(32)}`,
       cap: 10_000_000n,
       expiry: 1_900_000_000n,
-      spent: false,
     });
   }
 
@@ -571,18 +579,19 @@ export class FakeGateway {
   }
 
   /**
-   * The capability that pays a pull: among the held ones that are not spent
-   * and not inside the expiry margin, the earliest registered. A public
-   * gateway takes one whose terms name `host` first, the host of a request a
-   * pointer serves, then one for any request; a loopback one ignores the
-   * hosts. A pull that stops for funding on one retires it, and the next
-   * takes the request.
+   * The capability that pays a pull: among the held ones that are not inside
+   * the expiry margin, the earliest registered. A public gateway takes one
+   * whose terms name `host` first, the host of a request a pointer serves,
+   * then one for any request; a loopback one ignores the hosts. When a pull
+   * stops for funding on one, the next takes the request, and the stopped one
+   * pays last on `host` until a pull it pays for there ends `whole`.
    */
-  private payer(host: string | undefined): Registered | undefined {
+  private payer(
+    host: string | undefined,
+    whole: boolean,
+  ): Registered | undefined {
     const horizon = nowSecs() + EXPIRY_MARGIN_SECS;
-    const usable = this.capabilities.filter(
-      (r) => !r.spent && r.expiry > horizon,
-    );
+    const usable = this.capabilities.filter((r) => r.expiry > horizon);
     const paying =
       this.mode === "loopback"
         ? usable
@@ -592,11 +601,17 @@ export class FakeGateway {
             ),
             ...usable.filter((r) => r.hosts === undefined),
           ];
-    for (const r of paying) {
-      if (this.drained.has(r.pool)) {
-        r.spent = true;
-        continue;
-      }
+    let last = this.stopped.get(host) ?? [];
+    const order = [
+      ...paying.filter((r) => !last.includes(r)),
+      ...last.filter((r) => paying.includes(r)),
+    ];
+    for (const r of order) {
+      const stops = this.drained.has(r.pool);
+      if (stops || whole) last = last.filter((other) => other !== r);
+      if (stops) last = [...last, r];
+      this.stopped.set(host, last);
+      if (stops) continue;
       this.paid.push(r);
       return r;
     }
@@ -647,7 +662,8 @@ export class FakeGateway {
     return `[${this.capabilities
       .filter((r) => r.expiry > now)
       .map((r) =>
-        capabilityJson(r, { cap: String(r.cap), spent: String(r.spent) }),
+        // The gateway holds none the chain shows unable to pay, so none is spent.
+        capabilityJson(r, { cap: String(r.cap), spent: "false" }),
       )
       .join(",")}]`;
   }
@@ -746,7 +762,6 @@ export class FakeGateway {
       pool,
       cap: grant.spendingCap,
       expiry: grant.expiry,
-      spent: false,
       ...terms,
     };
     this.capabilities.push(registered);
@@ -1000,17 +1015,20 @@ export class FakeGateway {
    * Pay for a pull of `uri`: `undefined` once a capability pays, else the
    * refusal (503 on a public gateway, the plain-text 402 on a loopback one).
    * `pointer`, the namespace whose pointer serves the request on a public
-   * gateway, selects the capabilities whose terms name its host.
+   * gateway, selects the capabilities whose terms name its host. `whole` says
+   * that the pull delivers its object whole.
    */
   private pay(
     uri: DecdnUri,
     hash: string,
     pointer: bigint | undefined,
+    whole: boolean,
   ): Response | undefined {
     if (this.unfunded.has(hash)) return this.cannotPay(uri);
-    const host =
-      pointer === undefined ? undefined : `${pointer}.${this.suffix}`;
-    if (this.payer(host) !== undefined) return undefined;
+    // Terms name a host with no port.
+    const [name] = this.suffix.split(":");
+    const host = pointer === undefined ? undefined : `${pointer}.${name}`;
+    if (this.payer(host, whole) !== undefined) return undefined;
     return this.mode === "public"
       ? this.cannotPay(uri)
       : text(402, NO_CAPABILITY);
@@ -1030,7 +1048,8 @@ export class FakeGateway {
     const bytes = this.blob(uri.hash, uri.namespace);
     // The empty root is empty, with no proof.
     if (!this.proven.has(uri.hash) && bytes?.length !== 0) {
-      const refused = this.pay(uri, uri.hash, pointer);
+      // A size lookup gives no capability its place back.
+      const refused = this.pay(uri, uri.hash, pointer, false);
       if (refused !== undefined) return refused;
       if (bytes === undefined) return text(404, "not found\n");
       this.proven.add(uri.hash);
@@ -1056,7 +1075,10 @@ export class FakeGateway {
       (this.cached.has(uri.hash) ||
         this.blob(uri.hash, uri.namespace)?.length === 0);
     if (!free) {
-      const refused = this.pay(uri, uri.hash, pointer);
+      const whole =
+        this.blob(uri.hash, uri.namespace) !== undefined &&
+        !this.truncated.has(uri.hash);
+      const refused = this.pay(uri, uri.hash, pointer, whole);
       if (refused !== undefined) return refused;
     }
     if (uri.kind === "blob") {

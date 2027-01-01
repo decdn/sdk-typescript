@@ -64,7 +64,7 @@ export interface RegisteredCapability extends RegisteredTerms {
   expiry: bigint;
   pool: string;
   signer: string;
-  /** Whether a pull stopped for funding on it. */
+  /** False in each entry: the gateway drops a capability that the chain shows cannot pay. One whose pull stopped for funding can stay listed. */
   spent: boolean;
 }
 
@@ -199,7 +199,9 @@ function termsJson(terms: CapabilityTerms): string {
   const { hosts, max_blob_mb, challenge_above_mb, signature, ...rest } =
     ((terms as unknown) ?? {}) as Record<string, unknown>;
   const named =
-    Array.isArray(hosts) && hosts.every((h) => typeof h === "string");
+    Array.isArray(hosts) &&
+    // `Array.from` fills a hole, which `every` skips and JSON writes as null.
+    Array.from(hosts).every((h) => typeof h === "string");
   if (hosts !== "any" && !named)
     throw bad('the terms\' hosts are "any" or a list of host names');
   const [extra] = Object.keys(rest);

@@ -114,6 +114,29 @@ describe.skipIf(run === undefined || !shippedAfter("0.3.1"))(
       expect(e.code).toBe("CONFLICT");
     });
 
+    // The fake checks a signature's length alone, so only a real gateway runs
+    // this.
+    if (run?.real === true) {
+      it("refuses terms changed after they were signed, and keeps the key pending", async () => {
+        const { capability, terms } = registration();
+        for (const changed of [
+          { ...terms, hosts: ["www.example.com"] },
+          { ...terms, max_blob_mb: 1 },
+          { ...terms, challenge_above_mb: 0 },
+        ]) {
+          const e = await failure(
+            client.loopback.registerCapability({ capability, terms: changed }),
+          );
+          expect(e.code, JSON.stringify(changed)).toBe("UNPROCESSABLE");
+          expect(e.body).toBe(
+            "the terms are not signed by the key that signed the capability",
+          );
+        }
+        const { address } = await client.loopback.delegate();
+        expect(address.toLowerCase()).toBe(grant().signer.toLowerCase());
+      });
+    }
+
     it("registers the capability, which claims the pending key", async () => {
       const registered =
         await client.loopback.registerCapability(registration());
